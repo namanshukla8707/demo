@@ -1,14 +1,8 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
-import {
-  handleHealth,
-  handleLogin,
-  handleLogout,
-  handleMe,
-  handleOpenAiResponse,
-  handleState,
-} from './server/routes'
+import { handleCodexResponse } from './server/codex'
+import { handleHealth, handleLogin, handleLogout, handleMe, handleState } from './server/auth'
 
 function codexStudioApiPlugin(): Plugin {
   return {
@@ -47,7 +41,7 @@ function codexStudioApiPlugin(): Plugin {
             req.method === 'POST' &&
             (pathname === '/api/codex/responses' || pathname === '/api/openai/responses')
           ) {
-            await handleOpenAiResponse(req, res)
+            await handleCodexResponse(req, res)
             return
           }
         } catch (error) {

@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { handleOpenAiResponse } from '../../server/routes'
+import { handleCodexResponse } from '../../server/codex'
 
 export default async function handler(
   req: IncomingMessage & { body?: unknown },
   res: ServerResponse,
 ) {
-  await handleOpenAiResponse(req, res)
+  await handleCodexResponse(req, res)
 }
