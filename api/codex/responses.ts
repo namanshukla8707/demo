@@ -17,6 +17,38 @@ function sendJson(res: ServerResponse, statusCode: number, payload: unknown) {
   res.end(body)
 }
 
+async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs = 10_000) {
+  const controller = new AbortController()
+  const timeout = globalThis.setTimeout(() => controller.abort(), timeoutMs)
+
+  try {
+    return await fetch(input, {
+      ...init,
+      signal: controller.signal,
+    })
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+async function fetchBridge(bridgeUrl: string, bridgeToken: string, body: unknown) {
+  const response = await fetchWithTimeout(
+    `${bridgeUrl.replace(/\/$/, '')}/api/codex/responses`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(bridgeToken ? { 'x-codex-bridge-token': bridgeToken } : {}),
+      },
+      body: JSON.stringify(body),
+    },
+    30_000,
+  )
+
+  const text = await response.text()
+  return { response, text }
+}
+
 export default async function handler(
   _req: IncomingMessage & { body?: unknown },
   res: ServerResponse,
@@ -32,23 +64,38 @@ export default async function handler(
 
   try {
     const bridgeToken = process.env.CODEX_BRIDGE_TOKEN?.trim()
-    const response = await fetch(`${bridgeUrl.replace(/\/$/, '')}/api/codex/responses`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(bridgeToken ? { 'x-codex-bridge-token': bridgeToken } : {}),
-      },
-      body: JSON.stringify(((_req as { body?: unknown }).body ?? {}) as OpenAiRequestBody),
-    })
+    const bridgeBase = bridgeUrl.replace(/\/$/, '')
+    const health = await fetchWithTimeout(`${bridgeBase}/health`, { method: 'GET' })
+    if (!health.ok) {
+      sendJson(res, 502, {
+        error: `Codex bridge health check failed with HTTP ${health.status}.`,
+      })
+      return
+    }
 
-    const text = await response.text()
+    const { response, text } = await fetchBridge(
+      bridgeBase,
+      bridgeToken,
+      ((_req as { body?: unknown }).body ?? {}) as OpenAiRequestBody,
+    )
+
     res.writeHead(response.status, {
       'Content-Type': response.headers.get('content-type') ?? 'application/json; charset=utf-8',
     })
     res.end(text)
   } catch (error) {
+    const bridgeHost = (() => {
+      try {
+        return new URL(bridgeUrl).host
+      } catch {
+        return bridgeUrl
+      }
+    })()
     sendJson(res, 500, {
-      error: error instanceof Error ? error.message : 'Codex bridge request failed.',
+      error:
+        error instanceof Error
+          ? `Codex bridge request failed for ${bridgeHost}: ${error.message}`
+          : `Codex bridge request failed for ${bridgeHost}.`,
     })
   }
 }
