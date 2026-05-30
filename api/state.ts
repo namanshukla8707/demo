@@ -1,11 +1,67 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { parseCookies, readJsonBody, sendJson } from '../server/http'
-
 type SessionPayload = {
   id: string
   email: string
   displayName: string
+}
+
+function sendJson(res: ServerResponse, statusCode: number, payload: unknown) {
+  const body = JSON.stringify(payload)
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+  })
+  res.end(body)
+}
+
+function parseCookies(headerValue: string | undefined) {
+  const cookies: Record<string, string> = {}
+  if (!headerValue) {
+    return cookies
+  }
+
+  for (const part of headerValue.split(';')) {
+    const index = part.indexOf('=')
+    if (index === -1) {
+      continue
+    }
+
+    const key = part.slice(0, index).trim()
+    const value = part.slice(index + 1).trim()
+    cookies[key] = decodeURIComponent(value)
+  }
+
+  return cookies
+}
+
+async function readJsonBody(req: IncomingMessage & { body?: unknown }) {
+  if (typeof req.body === 'string') {
+    return JSON.parse(req.body || '{}') as unknown
+  }
+
+  if (req.body && typeof req.body === 'object') {
+    return req.body
+  }
+
+  return await new Promise<unknown>((resolve, reject) => {
+    const chunks: Buffer[] = []
+
+    req.on('data', (chunk) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    })
+
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8')
+        resolve(raw ? JSON.parse(raw) : {})
+      } catch (error) {
+        reject(error)
+      }
+    })
+
+    req.on('error', reject)
+  })
 }
 
 function loadSession(req: IncomingMessage) {
