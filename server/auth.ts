@@ -1,10 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 
-import {
-  createSessionToken,
-  verifySessionToken,
-} from './studio-store'
+import { createSessionToken, verifySessionToken } from './session'
 import { parseCookies, readJsonBody, sendJson, serializeCookie } from './http'
 
 type LoginRequestBody = {

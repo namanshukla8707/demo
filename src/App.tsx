@@ -19,6 +19,15 @@ type MeResponse = {
   state: StudioState
 }
 
+async function readResponsePayload(response: Response) {
+  const raw = await response.text()
+  try {
+    return JSON.parse(raw) as Record<string, unknown>
+  } catch {
+    return { error: raw }
+  }
+}
+
 function hostLabel(host: Host) {
   return `${host.name} · ${host.detail}`
 }
@@ -108,7 +117,7 @@ function WelcomePanel({
         </article>
         <article className="metric-card">
           <strong>Sync</strong>
-          <span>{isSynced ? 'Saved to backend' : 'Saving…'}</span>
+          <span>{isSynced ? 'Saved locally' : 'Saving…'}</span>
         </article>
         <article className="metric-card">
           <strong>Mode</strong>
@@ -572,7 +581,16 @@ export default function App() {
           return
         }
 
-        const payload = (await response.json()) as MeResponse
+        const payload = (await readResponsePayload(response)) as Partial<MeResponse> & {
+          error?: string
+        }
+        if (!response.ok) {
+          throw new Error(payload.error || 'Failed to load session.')
+        }
+
+        if (!payload.user) {
+          throw new Error('Session response missing user.')
+        }
         setUser(payload.user)
         setState(loadStoredState(payload.user.email) ?? payload.state ?? DEFAULT_STUDIO_STATE)
       } finally {
@@ -612,7 +630,11 @@ export default function App() {
         body: JSON.stringify(payload),
       })
 
-      const data = (await response.json()) as { user?: User; state?: StudioState; error?: string }
+      const data = (await readResponsePayload(response)) as {
+        user?: User
+        state?: StudioState
+        error?: string
+      }
       if (!response.ok) {
         throw new Error(data.error || 'Login failed.')
       }
