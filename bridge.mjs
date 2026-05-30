@@ -44,6 +44,7 @@ function requireBridgeAuth(req, res) {
     return true
   }
 
+  // Keep the bridge private when a shared token is configured.
   const value = req.headers['x-codex-bridge-token']
   if (value !== BRIDGE_TOKEN) {
     sendJson(res, 401, { error: 'Unauthorized bridge request.' })
