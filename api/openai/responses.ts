@@ -31,10 +31,12 @@ export default async function handler(
   }
 
   try {
+    const bridgeToken = process.env.CODEX_BRIDGE_TOKEN?.trim()
     const response = await fetch(`${bridgeUrl.replace(/\/$/, '')}/api/codex/responses`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...(bridgeToken ? { 'x-codex-bridge-token': bridgeToken } : {}),
       },
       body: JSON.stringify(((_req as { body?: unknown }).body ?? {}) as OpenAiRequestBody),
     })
