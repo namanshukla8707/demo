@@ -1,75 +1,23 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 
-type Host = {
+import {
+  DEFAULT_STUDIO_STATE,
+  HOSTS,
+  MODEL_OPTIONS,
+  type ChatMessage,
+  type Host,
+  type StudioState,
+} from './data/studio'
+
+type User = {
   id: string
-  name: string
-  detail: string
-  accent: string
-  status: 'ready' | 'idle' | 'needs key'
+  email: string
+  displayName: string
 }
 
-type ChatRole = 'user' | 'assistant'
-
-type ChatMessage = {
-  id: string
-  role: ChatRole
-  content: string
-  createdAt: number
-}
-
-type ConversationMap = Record<string, ChatMessage[]>
-
-const HOSTS: Host[] = [
-  {
-    id: 'ip-172-31-44-95',
-    name: 'EC2 Ubuntu',
-    detail: 'AWS EC2 / Ubuntu 26.04 LTS',
-    accent: '#14b8a6',
-    status: 'ready',
-  },
-  {
-    id: 'Namans-Mac.local',
-    name: 'Personal Mac',
-    detail: 'Local Mac host / reconnects cleanly',
-    accent: '#f59e0b',
-    status: 'idle',
-  },
-]
-
-const MODEL_OPTIONS = ['gpt-5.5', 'gpt-5.4-mini', 'gpt-5.4', 'gpt-5-mini']
-const STORAGE_PREFIX = 'codex-studio:v1'
-const DEFAULT_KEY_PROMPT =
-  'Use Codex Studio to manage a host-aware chat. Keep replies concise, concrete, and action-oriented. If a host is selected, tailor the answer to that environment.'
-
-function storageKey(key: string) {
-  return `${STORAGE_PREFIX}:${key}`
-}
-
-function readStoredValue<T>(key: string, fallback: T): T {
-  if (typeof window === 'undefined') {
-    return fallback
-  }
-
-  try {
-    const raw = window.localStorage.getItem(storageKey(key))
-    if (raw === null) {
-      return fallback
-    }
-
-    return JSON.parse(raw) as T
-  } catch {
-    return fallback
-  }
-}
-
-function usePersistentState<T>(key: string, fallback: T) {
-  const [value, setValue] = useState<T>(() => readStoredValue(key, fallback))
-
-  useEffect(() => {
-    window.localStorage.setItem(storageKey(key), JSON.stringify(value))
-  }, [key, value])
-
-  return [value, setValue] as const
+type MeResponse = {
+  user: User
+  state: StudioState
 }
 
 function hostLabel(host: Host) {
@@ -100,14 +48,14 @@ function buildPrompt(host: Host, basePrompt: string) {
 
 function WelcomePanel({
   host,
-  connected,
-  apiKeyPresent,
+  user,
   isSending,
+  isSynced,
 }: {
   host: Host
-  connected: boolean
-  apiKeyPresent: boolean
+  user: User
   isSending: boolean
+  isSynced: boolean
 }) {
   return (
     <section className="welcome-panel">
@@ -124,48 +72,140 @@ function WelcomePanel({
         </div>
         <h1>Codex Studio</h1>
         <p>
-          A host-aware chat surface for the OpenAI Responses API. Keep one place for your EC2
-          host, your Mac, and any other environment you want to reason about.
+          A host-aware chat surface with app-local login, server-side OpenAI access, and synced
+          host/session state for your account.
         </p>
       </div>
 
       <div className="welcome-grid">
         <article className="metric-card">
-          <strong>Connection</strong>
-          <span>{apiKeyPresent ? (connected ? 'Ready' : 'Needs attention') : 'Add API key'}</span>
+          <strong>Account</strong>
+          <span>{user.email}</span>
+        </article>
+        <article className="metric-card">
+          <strong>Sync</strong>
+          <span>{isSynced ? 'Saved to backend' : 'Saving…'}</span>
         </article>
         <article className="metric-card">
           <strong>Mode</strong>
           <span>{isSending ? 'Thinking' : 'Idle'}</span>
-        </article>
-        <article className="metric-card">
-          <strong>Host</strong>
-          <span>{host.id}</span>
         </article>
       </div>
     </section>
   )
 }
 
-export default function App() {
-  const [activeHostId, setActiveHostId] = usePersistentState('active-host', HOSTS[0].id)
-  const [apiKey, setApiKey] = usePersistentState('api-key', '')
-  const [model, setModel] = usePersistentState('model', 'gpt-5.5')
-  const [basePrompt, setBasePrompt] = usePersistentState('base-prompt', DEFAULT_KEY_PROMPT)
-  const [conversations, setConversations] = usePersistentState<ConversationMap>('conversations', {})
+function LoginScreen({
+  onLogin,
+  isLoading,
+}: {
+  onLogin: (payload: { email: string; password: string; displayName: string }) => Promise<void>
+  isLoading: boolean
+}) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [error, setError] = useState('')
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+
+    try {
+      await onLogin({ email, password, displayName })
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Login failed.')
+    }
+  }
+
+  return (
+    <main className="auth-shell">
+      <section className="auth-card">
+        <div className="welcome-badge auth-badge">
+          <span className="welcome-dot" />
+          <span>Account login</span>
+        </div>
+        <h1>Sign in to Codex Studio</h1>
+        <p>
+          Use your own email and password for this app. This does not use ChatGPT account login or
+          ChatGPT session export.
+        </p>
+
+        <form className="auth-form" onSubmit={handleSubmit}>
+          <label className="field">
+            <span>Email</span>
+            <input
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@example.com"
+              autoComplete="email"
+              required
+            />
+          </label>
+
+          <label className="field">
+            <span>Password</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Create or enter password"
+              autoComplete="current-password"
+              required
+            />
+          </label>
+
+          <label className="field">
+            <span>Display name</span>
+            <input
+              type="text"
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              placeholder="Optional"
+              autoComplete="nickname"
+            />
+          </label>
+
+          {error ? <p className="error-banner">{error}</p> : null}
+
+          <button className="primary-button auth-submit" type="submit" disabled={isLoading}>
+            {isLoading ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>
+      </section>
+    </main>
+  )
+}
+
+function StudioApp({
+  user,
+  state,
+  onStateChange,
+  onLogout,
+  syncStatus,
+  isSending,
+  setIsSending,
+}: {
+  user: User
+  state: StudioState
+  onStateChange: (next: StudioState | ((current: StudioState) => StudioState)) => void
+  onLogout: () => Promise<void>
+  syncStatus: 'saved' | 'saving' | 'error'
+  isSending: boolean
+  setIsSending: (value: boolean) => void
+}) {
   const [draft, setDraft] = useState('')
-  const [isSending, setIsSending] = useState(false)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const transcriptRef = useRef<HTMLDivElement>(null)
 
   const activeHost = useMemo(
-    () => HOSTS.find((host) => host.id === activeHostId) ?? HOSTS[0],
-    [activeHostId],
+    () => HOSTS.find((host) => host.id === state.activeHostId) ?? HOSTS[0],
+    [state.activeHostId],
   )
 
-  const activeMessages = conversations[activeHost.id] ?? []
-  const connected = Boolean(apiKey.trim()) && !isSending
+  const activeMessages = state.conversations[activeHost.id] ?? []
 
   useEffect(() => {
     const viewport = transcriptRef.current
@@ -177,10 +217,6 @@ export default function App() {
   }, [activeMessages.length, isSending, activeHost.id])
 
   useEffect(() => {
-    window.localStorage.setItem(storageKey('last-active-host'), activeHost.id)
-  }, [activeHost.id])
-
-  useEffect(() => {
     if (!copied) {
       return
     }
@@ -190,9 +226,12 @@ export default function App() {
   }, [copied])
 
   const updateConversation = (hostId: string, nextMessages: ChatMessage[]) => {
-    setConversations((current) => ({
+    onStateChange((current) => ({
       ...current,
-      [hostId]: nextMessages,
+      conversations: {
+        ...current.conversations,
+        [hostId]: nextMessages,
+      },
     }))
   }
 
@@ -216,11 +255,6 @@ export default function App() {
       return
     }
 
-    if (!apiKey.trim()) {
-      setError('Add an OpenAI API key in the sidebar first.')
-      return
-    }
-
     const userMessage: ChatMessage = {
       id: createId(),
       role: 'user',
@@ -241,10 +275,9 @@ export default function App() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          apiKey,
-          model,
+          model: state.model,
           host: activeHost,
-          prompt: buildPrompt(activeHost, basePrompt),
+          prompt: buildPrompt(activeHost, state.basePrompt),
           messages: nextMessages,
         }),
       })
@@ -301,9 +334,14 @@ export default function App() {
           <h2>Codex Studio</h2>
         </div>
 
-        <div className="status-pill">
-          <span className={`status-dot ${connected ? 'is-online' : 'is-offline'}`} />
-          <span>{connected ? 'Ready' : 'Waiting for API key'}</span>
+        <div className="status-row">
+          <div className="status-pill">
+            <span className="status-dot is-online" />
+            <span>{user.displayName}</span>
+          </div>
+          <button className="ghost-button" type="button" onClick={() => void onLogout()}>
+            Sign out
+          </button>
         </div>
       </header>
 
@@ -326,7 +364,12 @@ export default function App() {
                   key={host.id}
                   type="button"
                   className={`host-card${host.id === activeHost.id ? ' active' : ''}`}
-                  onClick={() => setActiveHostId(host.id)}
+                  onClick={() => {
+                    onStateChange((current) => ({
+                      ...current,
+                      activeHostId: host.id,
+                    }))
+                  }}
                 >
                   <span className="host-card__accent" style={{ background: host.accent }} />
                   <span className="host-card__copy">
@@ -340,40 +383,21 @@ export default function App() {
           </section>
 
           <section className="panel-section">
-            <p className="eyebrow">API</p>
-            <label className="field">
-              <span>OpenAI API key</span>
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(event) => setApiKey(event.target.value)}
-                placeholder="sk-..."
-                autoComplete="off"
-              />
-            </label>
-
-            <label className="field">
-              <span>Model</span>
-              <select value={model} onChange={(event) => setModel(event.target.value)}>
-                {MODEL_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </section>
-
-          <section className="panel-section">
-            <p className="eyebrow">Session</p>
+            <p className="eyebrow">Account</p>
             <div className="stats-grid">
               <article className="stat-chip">
-                <strong>{activeMessages.length}</strong>
-                <span>Messages</span>
+                <strong>{user.email}</strong>
+                <span>Signed in</span>
               </article>
               <article className="stat-chip">
-                <strong>{activeHost.id}</strong>
-                <span>Selected host</span>
+                <strong>
+                  {syncStatus === 'saved'
+                    ? 'Synced'
+                    : syncStatus === 'saving'
+                      ? 'Syncing'
+                      : 'Sync error'}
+                </strong>
+                <span>Backend state</span>
               </article>
             </div>
 
@@ -391,9 +415,9 @@ export default function App() {
         <section className="panel chat-panel">
           <WelcomePanel
             host={activeHost}
-            connected={connected}
-            apiKeyPresent={Boolean(apiKey.trim())}
+            user={user}
             isSending={isSending}
+            isSynced={syncStatus === 'saved'}
           />
 
           <div className="transcript" ref={transcriptRef}>
@@ -402,7 +426,7 @@ export default function App() {
                 <h3>Start a host-aware thread</h3>
                 <p>
                   Ask a question about the selected host or paste a task you want to reason
-                  through. The transcript stays local in this browser.
+                  through. The transcript now syncs to your account.
                 </p>
               </div>
             ) : (
@@ -462,18 +486,45 @@ export default function App() {
               <span>System instruction</span>
               <textarea
                 rows={10}
-                value={basePrompt}
-                onChange={(event) => setBasePrompt(event.target.value)}
+                value={state.basePrompt}
+                onChange={(event) =>
+                  onStateChange((current) => ({
+                    ...current,
+                    basePrompt: event.target.value,
+                  }))
+                }
               />
+            </label>
+          </section>
+
+          <section className="panel-section">
+            <p className="eyebrow">Model</p>
+            <label className="field">
+              <span>OpenAI model</span>
+              <select
+                value={state.model}
+                onChange={(event) =>
+                  onStateChange((current) => ({
+                    ...current,
+                    model: event.target.value,
+                  }))
+                }
+              >
+                {MODEL_OPTIONS.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
             </label>
           </section>
 
           <section className="panel-section">
             <p className="eyebrow">Notes</p>
             <ul className="bullet-list">
-              <li>The OpenAI API key stays in local browser storage.</li>
-              <li>The Vite dev server proxies requests to the Responses API.</li>
-              <li>Host selection is local to this browser profile.</li>
+              <li>Login is now handled by this app, not the ChatGPT account system.</li>
+              <li>OpenAI API access is server-side only.</li>
+              <li>Host and transcript state sync through the backend for this account.</li>
             </ul>
           </section>
 
@@ -499,5 +550,141 @@ export default function App() {
         </aside>
       </main>
     </div>
+  )
+}
+
+export default function App() {
+  const [booting, setBooting] = useState(true)
+  const [user, setUser] = useState<User | null>(null)
+  const [state, setState] = useState<StudioState>(DEFAULT_STUDIO_STATE)
+  const [syncStatus, setSyncStatus] = useState<'saved' | 'saving' | 'error'>('saved')
+  const [isSending, setIsSending] = useState(false)
+  const [loginBusy, setLoginBusy] = useState(false)
+
+  useEffect(() => {
+    const loadSession = async () => {
+      try {
+        const response = await fetch('/api/me')
+        if (!response.ok) {
+          setUser(null)
+          setState(DEFAULT_STUDIO_STATE)
+          return
+        }
+
+        const payload = (await response.json()) as MeResponse
+        setUser(payload.user)
+        setState({
+          ...DEFAULT_STUDIO_STATE,
+          ...payload.state,
+        })
+      } finally {
+        setBooting(false)
+      }
+    }
+
+    void loadSession()
+  }, [])
+
+  useEffect(() => {
+    if (!user) {
+      return
+    }
+
+    setSyncStatus('saving')
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch('/api/state', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(state),
+        })
+
+        if (!response.ok) {
+          throw new Error('Failed to sync state.')
+        }
+
+        const payload = (await response.json()) as MeResponse
+        setUser(payload.user)
+        setSyncStatus('saved')
+      } catch {
+        setSyncStatus('error')
+      }
+    }, 400)
+
+    return () => window.clearTimeout(timer)
+  }, [state, user])
+
+  const handleLogin = async (payload: { email: string; password: string; displayName: string }) => {
+    setLoginBusy(true)
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      })
+
+      const data = (await response.json()) as { user?: User; state?: StudioState; error?: string }
+      if (!response.ok) {
+        throw new Error(data.error || 'Login failed.')
+      }
+
+      setUser(data.user ?? null)
+      setState({
+        ...DEFAULT_STUDIO_STATE,
+        ...(data.state ?? DEFAULT_STUDIO_STATE),
+      })
+      setSyncStatus('saved')
+    } finally {
+      setLoginBusy(false)
+      setBooting(false)
+    }
+  }
+
+  const handleLogout = async () => {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+    })
+    setUser(null)
+    setState(DEFAULT_STUDIO_STATE)
+    setSyncStatus('saved')
+  }
+
+  const handleStateChange = (next: StudioState | ((current: StudioState) => StudioState)) => {
+    setState((current) => (typeof next === 'function' ? next(current) : next))
+  }
+
+  if (booting) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-card">
+          <div className="welcome-badge auth-badge">
+            <span className="welcome-dot" />
+            <span>Loading</span>
+          </div>
+          <h1>Codex Studio</h1>
+          <p>Checking your session and loading saved host data…</p>
+        </section>
+      </main>
+    )
+  }
+
+  if (!user) {
+    return <LoginScreen onLogin={handleLogin} isLoading={loginBusy} />
+  }
+
+  return (
+    <StudioApp
+      user={user}
+      state={state}
+      onStateChange={handleStateChange}
+      onLogout={handleLogout}
+      syncStatus={syncStatus}
+      isSending={isSending}
+      setIsSending={setIsSending}
+    />
   )
 }
