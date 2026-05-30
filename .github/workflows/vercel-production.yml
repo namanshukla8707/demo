@@ -33,9 +33,15 @@ jobs:
 
       - name: Validate Vercel secrets
         run: |
-          test -n "$VERCEL_TOKEN"
-          test -n "$VERCEL_ORG_ID"
-          test -n "$VERCEL_PROJECT_ID"
+          missing=()
+          [ -n "$VERCEL_TOKEN" ] || missing+=("VERCEL_TOKEN")
+          [ -n "$VERCEL_ORG_ID" ] || missing+=("VERCEL_ORG_ID")
+          [ -n "$VERCEL_PROJECT_ID" ] || missing+=("VERCEL_PROJECT_ID")
+
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "Missing GitHub secret(s): ${missing[*]}"
+            exit 1
+          fi
 
       - name: Pull Vercel project settings
         run: vercel pull --yes --environment=production --token "$VERCEL_TOKEN"
