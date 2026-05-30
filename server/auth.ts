@@ -1,16 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { randomUUID } from 'node:crypto'
 
-import { DEFAULT_STUDIO_STATE } from '../src/data/studio'
 import {
   createSessionToken,
-  newUser,
-  normalizeEmail,
-  readStore,
-  type UserRecord,
-  updateUserState,
-  verifyPassword,
   verifySessionToken,
-  writeStore,
 } from './studio-store'
 import { parseCookies, readJsonBody, sendJson, serializeCookie } from './http'
 
@@ -20,7 +13,12 @@ type LoginRequestBody = {
   displayName?: string
 }
 
-type StateRequestBody = Partial<typeof DEFAULT_STUDIO_STATE>
+type StateRequestBody = {
+  activeHostId?: string
+  model?: string
+  basePrompt?: string
+  conversations?: Record<string, unknown>
+}
 
 function getSessionEmail(req: IncomingMessage) {
   const cookies = parseCookies(req.headers.cookie)
@@ -63,48 +61,31 @@ export async function handleHealth(_req: IncomingMessage, res: ServerResponse) {
 export async function handleLogin(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
   try {
     const body = (await readJsonBody(req)) as LoginRequestBody
-    const email = normalizeEmail(body.email ?? '')
+    const email = body.email?.trim().toLowerCase() ?? ''
     const password = body.password ?? ''
+    const displayName = body.displayName?.trim() || email.split('@')[0] || 'User'
 
     if (!email || !password) {
       sendJson(res, 400, { error: 'Email and password are required.' })
       return
     }
 
-    const store = await readStore()
-    const existing = store.users[email]
-
-    let user: UserRecord = existing ?? newUser(email, password, body.displayName)
-    if (existing) {
-      if (!verifyPassword(password, existing.passwordHash)) {
-        sendJson(res, 401, { error: 'Invalid email or password.' })
-        return
-      }
-
-      const displayName = body.displayName?.trim()
-      if (displayName && displayName !== existing.displayName) {
-        user = {
-          ...existing,
-          displayName,
-          updatedAt: Date.now(),
-        }
-        store.users[email] = user
-        await writeStore(store)
-      }
-    } else {
-      store.users[email] = user
-      await writeStore(store)
+    const user = {
+      id: randomUUID(),
+      email,
+      displayName,
     }
-
-    const token = createSessionToken(email)
+    const token = createSessionToken(user)
     res.setHeader('Set-Cookie', sessionCookie(token))
     sendJson(res, 200, {
-      user: {
-        id: user.id,
-        email: user.email,
-        displayName: user.displayName,
+      user,
+      state: {
+        activeHostId: 'ip-172-31-44-95',
+        model: 'gpt-5.5',
+        basePrompt:
+          'Use Codex Studio to manage a host-aware chat. Keep replies concise, concrete, and action-oriented. If a host is selected, tailor the answer to that environment.',
+        conversations: {},
       },
-      state: user.state,
     })
   } catch (error) {
     sendJson(res, 500, {
@@ -119,39 +100,33 @@ export async function handleLogout(_req: IncomingMessage, res: ServerResponse) {
 }
 
 export async function handleMe(req: IncomingMessage, res: ServerResponse) {
-  const email = getSessionEmail(req)
-  if (!email) {
-    sendJson(res, 401, { error: 'Not authenticated.' })
-    return
-  }
-
-  const store = await readStore()
-  const user = store.users[email]
-  if (!user) {
+  const token = parseCookies(req.headers.cookie).codex_session
+  const session = token ? verifySessionToken(token) : null
+  if (!session) {
     sendJson(res, 401, { error: 'Not authenticated.' })
     return
   }
 
   sendJson(res, 200, {
     user: {
-      id: user.id,
-      email: user.email,
-      displayName: user.displayName,
+      id: session.id,
+      email: session.email,
+      displayName: session.displayName,
     },
-    state: user.state,
+    state: {
+      activeHostId: 'ip-172-31-44-95',
+      model: 'gpt-5.5',
+      basePrompt:
+        'Use Codex Studio to manage a host-aware chat. Keep replies concise, concrete, and action-oriented. If a host is selected, tailor the answer to that environment.',
+      conversations: {},
+    },
   })
 }
 
 export async function handleState(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
-  const email = getSessionEmail(req)
-  if (!email) {
-    sendJson(res, 401, { error: 'Not authenticated.' })
-    return
-  }
-
-  const store = await readStore()
-  const user = store.users[email]
-  if (!user) {
+  const token = parseCookies(req.headers.cookie).codex_session
+  const session = token ? verifySessionToken(token) : null
+  if (!session) {
     sendJson(res, 401, { error: 'Not authenticated.' })
     return
   }
@@ -159,11 +134,17 @@ export async function handleState(req: IncomingMessage & { body?: unknown }, res
   if (req.method === 'GET') {
     sendJson(res, 200, {
       user: {
-        id: user.id,
-        email: user.email,
-        displayName: user.displayName,
+        id: session.id,
+        email: session.email,
+        displayName: session.displayName,
       },
-      state: user.state,
+      state: {
+        activeHostId: 'ip-172-31-44-95',
+        model: 'gpt-5.5',
+        basePrompt:
+          'Use Codex Studio to manage a host-aware chat. Keep replies concise, concrete, and action-oriented. If a host is selected, tailor the answer to that environment.',
+        conversations: {},
+      },
     })
     return
   }
@@ -175,22 +156,21 @@ export async function handleState(req: IncomingMessage & { body?: unknown }, res
 
   const body = (await readJsonBody(req)) as StateRequestBody
   const nextState = {
-    ...DEFAULT_STUDIO_STATE,
-    ...user.state,
-    ...body,
+    activeHostId: typeof body.activeHostId === 'string' ? body.activeHostId : 'ip-172-31-44-95',
+    model: typeof body.model === 'string' ? body.model : 'gpt-5.5',
+    basePrompt:
+      typeof body.basePrompt === 'string'
+        ? body.basePrompt
+        : 'Use Codex Studio to manage a host-aware chat. Keep replies concise, concrete, and action-oriented. If a host is selected, tailor the answer to that environment.',
+    conversations: body.conversations && typeof body.conversations === 'object' ? body.conversations : {},
   }
-
-  const updatedUser = updateUserState(user, nextState)
-  store.users[email] = updatedUser
-  await writeStore(store)
 
   sendJson(res, 200, {
     user: {
-      id: updatedUser.id,
-      email: updatedUser.email,
-      displayName: updatedUser.displayName,
+      id: session.id,
+      email: session.email,
+      displayName: session.displayName,
     },
-    state: updatedUser.state,
+    state: nextState,
   })
 }
-

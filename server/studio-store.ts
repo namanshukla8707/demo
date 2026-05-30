@@ -19,7 +19,9 @@ export type StudioStore = {
 }
 
 export type SessionToken = {
+  id: string
   email: string
+  displayName: string
   issuedAt: number
   expiresAt: number
 }
@@ -112,7 +114,13 @@ export function verifySessionToken(value: string): SessionToken | null {
 
   try {
     const token = JSON.parse(base64UrlDecode(payload)) as SessionToken
-    if (!token.email || typeof token.issuedAt !== 'number' || typeof token.expiresAt !== 'number') {
+    if (
+      !token.id ||
+      !token.email ||
+      !token.displayName ||
+      typeof token.issuedAt !== 'number' ||
+      typeof token.expiresAt !== 'number'
+    ) {
       return null
     }
 
@@ -126,10 +134,15 @@ export function verifySessionToken(value: string): SessionToken | null {
   }
 }
 
-export function createSessionToken(email: string, ttlMs = 1000 * 60 * 60 * 24 * 30) {
+export function createSessionToken(
+  session: Pick<SessionToken, 'id' | 'email' | 'displayName'>,
+  ttlMs = 1000 * 60 * 60 * 24 * 30,
+) {
   const now = Date.now()
   return signSessionToken({
-    email,
+    id: session.id,
+    email: session.email,
+    displayName: session.displayName,
     issuedAt: now,
     expiresAt: now + ttlMs,
   })

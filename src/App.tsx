@@ -45,6 +45,31 @@ function buildPrompt(host: Host, basePrompt: string) {
     .join('\n\n')
 }
 
+function stateStorageKey(email: string) {
+  return `codex-studio-state:${email.toLowerCase()}`
+}
+
+function loadStoredState(email: string) {
+  try {
+    const raw = window.localStorage.getItem(stateStorageKey(email))
+    if (!raw) {
+      return null
+    }
+
+    return JSON.parse(raw) as StudioState
+  } catch {
+    return null
+  }
+}
+
+function saveStoredState(email: string, state: StudioState) {
+  window.localStorage.setItem(stateStorageKey(email), JSON.stringify(state))
+}
+
+function clearStoredState(email: string) {
+  window.localStorage.removeItem(stateStorageKey(email))
+}
+
 function WelcomePanel({
   host,
   user,
@@ -71,7 +96,7 @@ function WelcomePanel({
         </div>
         <h1>Codex Studio</h1>
         <p>
-          A host-aware chat surface with app-local login, local Codex access, and synced
+          A host-aware chat surface with app-local login, local Codex access, and browser-saved
           host/session state for your account.
         </p>
       </div>
@@ -390,12 +415,12 @@ function StudioApp({
               <article className="stat-chip">
                 <strong>
                   {syncStatus === 'saved'
-                    ? 'Synced'
+                    ? 'Saved'
                     : syncStatus === 'saving'
-                      ? 'Syncing'
-                      : 'Sync error'}
+                      ? 'Saving'
+                      : 'Save error'}
                 </strong>
-                <span>Backend state</span>
+                <span>Browser state</span>
               </article>
             </div>
 
@@ -500,7 +525,7 @@ function StudioApp({
             <ul className="bullet-list">
               <li>Login is now handled by this app, not the ChatGPT account system.</li>
               <li>Messages are sent to the local Codex CLI on the Ubuntu machine.</li>
-              <li>Host and transcript state sync through the backend for this account.</li>
+              <li>Host and transcript state are saved in your browser for this account.</li>
             </ul>
           </section>
 
@@ -549,10 +574,7 @@ export default function App() {
 
         const payload = (await response.json()) as MeResponse
         setUser(payload.user)
-        setState({
-          ...DEFAULT_STUDIO_STATE,
-          ...payload.state,
-        })
+        setState(loadStoredState(payload.user.email) ?? payload.state ?? DEFAULT_STUDIO_STATE)
       } finally {
         setBooting(false)
       }
@@ -567,27 +589,14 @@ export default function App() {
     }
 
     setSyncStatus('saving')
-    const timer = window.setTimeout(async () => {
+    const timer = window.setTimeout(() => {
       try {
-        const response = await fetch('/api/state', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(state),
-        })
-
-        if (!response.ok) {
-          throw new Error('Failed to sync state.')
-        }
-
-        const payload = (await response.json()) as MeResponse
-        setUser(payload.user)
+        saveStoredState(user.email, state)
         setSyncStatus('saved')
       } catch {
         setSyncStatus('error')
       }
-    }, 400)
+    }, 200)
 
     return () => window.clearTimeout(timer)
   }, [state, user])
@@ -609,10 +618,14 @@ export default function App() {
       }
 
       setUser(data.user ?? null)
-      setState({
-        ...DEFAULT_STUDIO_STATE,
-        ...(data.state ?? DEFAULT_STUDIO_STATE),
-      })
+      setState(
+        data.user?.email
+          ? loadStoredState(data.user.email) ?? data.state ?? DEFAULT_STUDIO_STATE
+          : {
+              ...DEFAULT_STUDIO_STATE,
+              ...(data.state ?? DEFAULT_STUDIO_STATE),
+            },
+      )
       setSyncStatus('saved')
     } finally {
       setLoginBusy(false)
@@ -621,6 +634,10 @@ export default function App() {
   }
 
   const handleLogout = async () => {
+    if (user) {
+      clearStoredState(user.email)
+    }
+
     await fetch('/api/auth/logout', {
       method: 'POST',
     })
