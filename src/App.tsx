@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import {
   DEFAULT_STUDIO_STATE,
   HOSTS,
-  MODEL_OPTIONS,
   type ChatMessage,
   type Host,
   type StudioState,
@@ -37,7 +36,7 @@ function formatTime(timestamp: number) {
 
 function buildPrompt(host: Host, basePrompt: string) {
   return [
-    'You are Codex Studio, a custom interface for interacting with an OpenAI model.',
+    'You are Codex Studio, a custom interface for interacting with the local Codex CLI.',
     `The active host context is ${host.name} (${host.id}).`,
     `Host detail: ${host.detail}.`,
     basePrompt.trim(),
@@ -72,7 +71,7 @@ function WelcomePanel({
         </div>
         <h1>Codex Studio</h1>
         <p>
-          A host-aware chat surface with app-local login, server-side OpenAI access, and synced
+          A host-aware chat surface with app-local login, local Codex access, and synced
           host/session state for your account.
         </p>
       </div>
@@ -269,13 +268,12 @@ function StudioApp({
     setIsSending(true)
 
     try {
-      const response = await fetch('/api/openai/responses', {
+      const response = await fetch('/api/codex/responses', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: state.model,
           host: activeHost,
           prompt: buildPrompt(activeHost, state.basePrompt),
           messages: nextMessages,
@@ -290,7 +288,7 @@ function StudioApp({
         throw new Error(
           payload && 'error' in payload && payload.error
             ? payload.error
-            : 'OpenAI request failed.',
+            : 'Codex request failed.',
         )
       }
 
@@ -498,32 +496,10 @@ function StudioApp({
           </section>
 
           <section className="panel-section">
-            <p className="eyebrow">Model</p>
-            <label className="field">
-              <span>OpenAI model</span>
-              <select
-                value={state.model}
-                onChange={(event) =>
-                  onStateChange((current) => ({
-                    ...current,
-                    model: event.target.value,
-                  }))
-                }
-              >
-                {MODEL_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </section>
-
-          <section className="panel-section">
             <p className="eyebrow">Notes</p>
             <ul className="bullet-list">
               <li>Login is now handled by this app, not the ChatGPT account system.</li>
-              <li>OpenAI API access is server-side only.</li>
+              <li>Messages are sent to the local Codex CLI on the Ubuntu machine.</li>
               <li>Host and transcript state sync through the backend for this account.</li>
             </ul>
           </section>

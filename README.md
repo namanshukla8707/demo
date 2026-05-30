@@ -1,6 +1,6 @@
 # Codex Studio
 
-Custom web interface for interacting with OpenAI models and keeping host-specific chat threads.
+Custom web interface for interacting with the local Codex CLI and keeping host-specific chat threads.
 
 ## Run
 
@@ -11,14 +11,14 @@ npm run dev
 
 ## Environment
 
-Set these on your local machine or in Vercel:
+Set these on your local Ubuntu machine:
 
-- `OPENAI_API_KEY` for server-side model calls
 - `CODEX_SESSION_SECRET` for signed login cookies
 - `CODEX_STUDIO_STORE_PATH` optional local JSON store path
+- `OPENAI_API_KEY` is no longer required for this mode
 
 ## Notes
 
 - Sign in with your own app email and password.
-- OpenAI access is server-side only; the browser never sends an API key.
+- Messages are sent to the local Codex CLI via `/api/codex/responses`.
 - Host selection and transcripts sync through `/api/state`.

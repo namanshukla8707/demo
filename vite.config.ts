@@ -43,7 +43,10 @@ function codexStudioApiPlugin(): Plugin {
             return
           }
 
-          if (req.method === 'POST' && pathname === '/api/openai/responses') {
+          if (
+            req.method === 'POST' &&
+            (pathname === '/api/codex/responses' || pathname === '/api/openai/responses')
+          ) {
             await handleOpenAiResponse(req, res)
             return
           }
