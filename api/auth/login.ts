@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { readJsonBody, sendJson, serializeCookie } from '../_lib'
+import { readJsonBody, sendJson, serializeCookie } from '../../server/http'
 
 type LoginRequestBody = {
   email?: string

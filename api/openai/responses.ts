@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { sendJson } from '../_lib'
+import { sendJson } from '../../server/http'
 
 type OpenAiRequestBody = {
   prompt?: string

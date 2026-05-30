@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { sendJson, serializeCookie } from '../_lib'
+import { sendJson, serializeCookie } from '../../server/http'
 
 function isProduction() {
   return process.env.NODE_ENV === 'production'

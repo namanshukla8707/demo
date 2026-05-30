@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { parseCookies, sendJson } from './_lib'
+import { parseCookies, sendJson } from '../server/http'
 
 type SessionPayload = {
   id: string
