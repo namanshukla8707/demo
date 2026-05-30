@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { handleHealth } from '../server/auth'
+import { sendJson } from './_lib'
 
 export default async function handler(_req: IncomingMessage, res: ServerResponse) {
-  await handleHealth(_req, res)
+  sendJson(res, 200, { ok: true })
 }
