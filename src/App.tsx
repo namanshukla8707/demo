@@ -28,7 +28,7 @@ async function readResponsePayload(response: Response) {
   }
 }
 
-async function readJsonLineStream(response: Response, onPayload: (data: unknown) => void) {
+async function readJsonObjectStream(response: Response, onPayload: (data: unknown) => void) {
   if (!response.body) {
     return
   }
@@ -37,6 +37,19 @@ async function readJsonLineStream(response: Response, onPayload: (data: unknown)
   const decoder = new TextDecoder()
   let buffer = ''
 
+  const emitObject = (raw: string) => {
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      return
+    }
+
+    try {
+      onPayload(JSON.parse(trimmed))
+    } catch {
+      onPayload(trimmed)
+    }
+  }
+
   while (true) {
     const { value, done } = await reader.read()
     if (done) {
@@ -44,30 +57,64 @@ async function readJsonLineStream(response: Response, onPayload: (data: unknown)
     }
 
     buffer += decoder.decode(value, { stream: true })
-    let boundaryIndex = buffer.indexOf('\n')
-    while (boundaryIndex >= 0) {
-      const line = buffer.slice(0, boundaryIndex).replace(/\r$/, '')
-      buffer = buffer.slice(boundaryIndex + 1)
+    while (buffer.length > 0) {
+      const startIndex = buffer.indexOf('{')
+      if (startIndex === -1) {
+        buffer = ''
+        break
+      }
 
-      if (line.trim()) {
-        try {
-          onPayload(JSON.parse(line))
-        } catch {
-          onPayload(line)
+      if (startIndex > 0) {
+        buffer = buffer.slice(startIndex)
+      }
+
+      let depth = 0
+      let inString = false
+      let escaped = false
+      let endIndex = -1
+
+      for (let index = 0; index < buffer.length; index += 1) {
+        const char = buffer[index]
+
+        if (inString) {
+          if (escaped) {
+            escaped = false
+          } else if (char === '\\') {
+            escaped = true
+          } else if (char === '"') {
+            inString = false
+          }
+          continue
+        }
+
+        if (char === '"') {
+          inString = true
+          continue
+        }
+
+        if (char === '{') {
+          depth += 1
+        } else if (char === '}') {
+          depth -= 1
+          if (depth === 0) {
+            endIndex = index + 1
+            break
+          }
         }
       }
 
-      boundaryIndex = buffer.indexOf('\n')
+      if (endIndex === -1) {
+        break
+      }
+
+      emitObject(buffer.slice(0, endIndex))
+      buffer = buffer.slice(endIndex)
     }
   }
 
   const tail = buffer.trim()
   if (tail) {
-    try {
-      onPayload(JSON.parse(tail))
-    } catch {
-      onPayload(tail)
-    }
+    emitObject(tail)
   }
 }
 
@@ -401,7 +448,7 @@ function StudioApp({
         )
       }
 
-      await readJsonLineStream(response, (data) => {
+      await readJsonObjectStream(response, (data) => {
         if (!data || typeof data !== 'object' || !('type' in data)) {
           return
         }
