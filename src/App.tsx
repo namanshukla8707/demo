@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 
 import {
   DEFAULT_STUDIO_STATE,
@@ -111,6 +119,180 @@ function formatTime(timestamp: number) {
     hour: 'numeric',
     minute: '2-digit',
   }).format(timestamp)
+}
+
+function renderInlineText(text: string, keyPrefix: string): ReactNode[] {
+  const segments = text.split(/(`[^`]*`)/g)
+  return segments.flatMap((segment, index) => {
+    if (!segment) {
+      return []
+    }
+
+    if (segment.startsWith('`') && segment.endsWith('`') && segment.length >= 2) {
+      return [
+        <code key={`${keyPrefix}-code-${index}`} className="inline-code">
+          {segment.slice(1, -1)}
+        </code>,
+      ]
+    }
+
+    const lineParts = segment.split('\n')
+    return lineParts.flatMap((part, partIndex) => {
+      const nodes: ReactNode[] = [part]
+      if (partIndex < lineParts.length - 1) {
+        nodes.push(<br key={`${keyPrefix}-br-${index}-${partIndex}`} />)
+      }
+      return nodes
+    })
+  })
+}
+
+function renderRichContent(text: string) {
+  const normalized = text.replace(/\r\n/g, '\n')
+  const lines = normalized.split('\n')
+  const blocks: Array<
+    | { type: 'paragraph'; lines: string[] }
+    | { type: 'list'; items: string[] }
+    | { type: 'code'; language: string; lines: string[] }
+    | { type: 'quote'; lines: string[] }
+  > = []
+
+  let paragraph: string[] = []
+  let listItems: string[] = []
+  let codeLines: string[] = []
+  let codeLanguage = ''
+  let inCode = false
+  let quoteLines: string[] = []
+
+  const flushParagraph = () => {
+    if (paragraph.length) {
+      blocks.push({ type: 'paragraph', lines: [...paragraph] })
+      paragraph = []
+    }
+  }
+
+  const flushList = () => {
+    if (listItems.length) {
+      blocks.push({ type: 'list', items: [...listItems] })
+      listItems = []
+    }
+  }
+
+  const flushQuote = () => {
+    if (quoteLines.length) {
+      blocks.push({ type: 'quote', lines: [...quoteLines] })
+      quoteLines = []
+    }
+  }
+
+  const flushCode = () => {
+    blocks.push({ type: 'code', language: codeLanguage, lines: [...codeLines] })
+    codeLines = []
+    codeLanguage = ''
+    inCode = false
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+
+    if (trimmed.startsWith('```')) {
+      if (inCode) {
+        flushCode()
+      } else {
+        flushParagraph()
+        flushList()
+        flushQuote()
+        inCode = true
+        codeLanguage = trimmed.slice(3).trim()
+      }
+      continue
+    }
+
+    if (inCode) {
+      codeLines.push(rawLine)
+      continue
+    }
+
+    if (!trimmed) {
+      flushParagraph()
+      flushList()
+      flushQuote()
+      continue
+    }
+
+    if (trimmed.startsWith('>')) {
+      flushParagraph()
+      flushList()
+      quoteLines.push(trimmed.replace(/^>\s?/, ''))
+      continue
+    }
+
+    const listMatch = trimmed.match(/^([-*]|\d+\.)\s+(.*)$/)
+    if (listMatch) {
+      flushParagraph()
+      flushQuote()
+      listItems.push(listMatch[2])
+      continue
+    }
+
+    flushList()
+    flushQuote()
+    paragraph.push(rawLine)
+  }
+
+  if (inCode) {
+    flushCode()
+  }
+  flushParagraph()
+  flushList()
+  flushQuote()
+
+  if (!blocks.length) {
+    return <span>{text}</span>
+  }
+
+  return (
+    <div className="rich-text">
+      {blocks.map((block, index) => {
+        if (block.type === 'code') {
+          return (
+            <div key={`code-${index}`} className="code-block">
+              <div className="code-block__meta">
+                <span>{block.language || 'code'}</span>
+              </div>
+              <pre>{block.lines.join('\n')}</pre>
+            </div>
+          )
+        }
+
+        if (block.type === 'list') {
+          return (
+            <ul key={`list-${index}`} className="rich-list">
+              {block.items.map((item, itemIndex) => (
+                <li key={`list-${index}-${itemIndex}`}>{renderInlineText(item, `${index}-${itemIndex}`)}</li>
+              ))}
+            </ul>
+          )
+        }
+
+        if (block.type === 'quote') {
+          return (
+            <blockquote key={`quote-${index}`} className="rich-quote">
+              {block.lines.map((line, lineIndex) => (
+                <p key={`quote-${index}-${lineIndex}`}>{renderInlineText(line, `${index}-${lineIndex}`)}</p>
+              ))}
+            </blockquote>
+          )
+        }
+
+        return (
+          <p key={`para-${index}`} className="rich-paragraph">
+            {renderInlineText(block.lines.join('\n'), `${index}`)}
+          </p>
+        )
+      })}
+    </div>
+  )
 }
 
 function buildPrompt(host: Host, basePrompt: string) {
@@ -472,6 +654,7 @@ function StudioApp({
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
+  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null)
   const transcriptRef = useRef<HTMLDivElement>(null)
 
   const activeHost = useMemo(
@@ -604,6 +787,7 @@ function StudioApp({
     setDraft('')
     setError('')
     setIsSending(true)
+    setStreamingMessageId(assistantMessageId)
 
     const updateAssistantMessage = (assistantText: string) => {
       const currentMessages = [
@@ -705,6 +889,7 @@ function StudioApp({
       commitThreadMessages(activeHost.id, threadId, activeMessages)
     } finally {
       setIsSending(false)
+      setStreamingMessageId(null)
     }
   }
 
@@ -878,30 +1063,35 @@ function StudioApp({
                 </p>
               </div>
             ) : (
-              activeMessages.map((message) => (
-                <article key={message.id} className={`message message--${message.role}`}>
-                  <div className="message-meta">
-                    <strong>{message.role === 'user' ? 'You' : 'Codex'}</strong>
-                    <span>{formatTime(message.createdAt)}</span>
-                  </div>
-                  <div className="message-bubble">{message.content}</div>
-                </article>
-              ))
+              activeMessages.map((message) => {
+                const isLive = message.id === streamingMessageId
+                return (
+                  <article
+                    key={message.id}
+                    className={`message message--${message.role}${isLive ? ' message--streaming' : ''}`}
+                  >
+                    <div className="message-meta">
+                      <strong>{message.role === 'user' ? 'You' : 'Codex'}</strong>
+                      <span>{formatTime(message.createdAt)}</span>
+                      {isLive ? <span className="live-pill">Streaming</span> : null}
+                    </div>
+                    <div
+                      className={`message-bubble${isLive ? ' message-bubble--streaming' : ''}`}
+                    >
+                      {message.content ? renderRichContent(message.content) : null}
+                      {isLive && !message.content ? (
+                        <div className="message-bubble__live-state">
+                          <span className="pulse" />
+                          <span className="pulse" />
+                          <span className="pulse" />
+                          <span>Waiting for Codex output…</span>
+                        </div>
+                      ) : null}
+                    </div>
+                  </article>
+                )
+              })
             )}
-
-            {isSending ? (
-              <article className="message message--assistant">
-                <div className="message-meta">
-                  <strong>Codex</strong>
-                  <span>Thinking</span>
-                </div>
-                <div className="message-bubble message-bubble--loading">
-                  <span className="pulse" />
-                  <span className="pulse" />
-                  <span className="pulse" />
-                </div>
-              </article>
-            ) : null}
           </div>
 
           <div className="composer-shell">
