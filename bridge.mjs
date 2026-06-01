@@ -236,7 +236,37 @@ const server = createServer(async (req, res) => {
     try {
       const result = await runLocalCodex(prompt, {
         onEvent(event) {
-          sendNdjson(res, event)
+          const eventType = typeof event?.type === 'string' ? event.type : ''
+
+          if (eventType === 'thread.started' || eventType === 'turn.started') {
+            sendNdjson(res, { type: eventType })
+            return
+          }
+
+          if (eventType === 'item.completed' && event?.item?.type === 'agent_message') {
+            sendNdjson(res, {
+              type: 'message',
+              id: event.item.id ?? null,
+              text: typeof event.item.text === 'string' ? event.item.text : '',
+            })
+            return
+          }
+
+          if (eventType === 'response.output_text.delta' || eventType === 'delta' || eventType === 'item.delta') {
+            sendNdjson(res, {
+              type: 'delta',
+              delta: typeof event.delta === 'string' ? event.delta : '',
+            })
+            return
+          }
+
+          if (eventType === 'turn.completed' && event?.usage) {
+            sendNdjson(res, {
+              type: 'usage',
+              usage: event.usage,
+            })
+            return
+          }
         },
       })
       sendNdjson(res, {
