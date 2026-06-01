@@ -290,7 +290,7 @@ a {
 
 .recent-chat-list {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 
 .recent-chat-card {
@@ -348,7 +348,7 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 14px;
+  padding: 10px 12px;
   border-radius: 16px;
   background: rgba(8, 13, 20, 0.34);
   border: 1px solid var(--border);
@@ -590,7 +590,7 @@ a {
 
 .message {
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 
 .message--user {
@@ -621,7 +621,7 @@ a {
 
 .message-bubble {
   max-width: min(72ch, 100%);
-  padding: 14px 16px;
+  padding: 12px 14px;
   border-radius: 18px;
   border: 1px solid var(--border);
   background: rgba(15, 23, 42, 0.72);
@@ -652,9 +652,14 @@ a {
   font-size: 0.84rem;
 }
 
+.live-pill--muted {
+  background: rgba(148, 163, 184, 0.12);
+  color: #dbeafe;
+}
+
 .rich-text {
   display: grid;
-  gap: 14px;
+  gap: 10px;
 }
 
 .rich-paragraph {
@@ -709,12 +714,16 @@ a {
 
 .code-block {
   display: grid;
-  gap: 10px;
-  padding: 14px;
+  gap: 8px;
+  padding: 12px;
   border-radius: 18px;
   background: rgba(8, 13, 20, 0.94);
   border: 1px solid rgba(148, 163, 184, 0.16);
   overflow: hidden;
+}
+
+.code-block--collapsed {
+  opacity: 0.96;
 }
 
 .code-block__meta {
@@ -725,6 +734,33 @@ a {
   font-size: 0.72rem;
   text-transform: uppercase;
   letter-spacing: 0.16em;
+  gap: 10px;
+}
+
+.code-block__meta-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.code-block__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.code-block__button {
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.code-block__preview {
+  opacity: 0.76;
 }
 
 .code-block pre {
@@ -886,5 +922,10 @@ a {
 
   .stats-grid {
     grid-template-columns: 1fr;
+  }
+
+  .code-block__meta {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }

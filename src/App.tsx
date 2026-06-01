@@ -147,15 +147,16 @@ function renderInlineText(text: string, keyPrefix: string): ReactNode[] {
   })
 }
 
-function renderRichContent(text: string) {
+type RichBlock =
+  | { type: 'paragraph'; lines: string[] }
+  | { type: 'list'; items: string[] }
+  | { type: 'code'; language: string; lines: string[] }
+  | { type: 'quote'; lines: string[] }
+
+function splitRichContent(text: string): RichBlock[] {
   const normalized = text.replace(/\r\n/g, '\n')
   const lines = normalized.split('\n')
-  const blocks: Array<
-    | { type: 'paragraph'; lines: string[] }
-    | { type: 'list'; items: string[] }
-    | { type: 'code'; language: string; lines: string[] }
-    | { type: 'quote'; lines: string[] }
-  > = []
+  const blocks: RichBlock[] = []
 
   let paragraph: string[] = []
   let listItems: string[] = []
@@ -248,6 +249,30 @@ function renderRichContent(text: string) {
   flushQuote()
 
   if (!blocks.length) {
+    return []
+  }
+
+  return blocks
+}
+
+function RichContent({
+  text,
+  messageId,
+  collapsedCodeBlocks,
+  copiedCodeBlockId,
+  onToggleCodeBlock,
+  onCopyCodeBlock,
+}: {
+  text: string
+  messageId: string
+  collapsedCodeBlocks: Record<string, boolean>
+  copiedCodeBlockId: string | null
+  onToggleCodeBlock: (blockId: string) => void
+  onCopyCodeBlock: (blockId: string, text: string) => void
+}) {
+  const blocks = splitRichContent(text)
+
+  if (!blocks.length) {
     return <span>{text}</span>
   }
 
@@ -255,12 +280,41 @@ function renderRichContent(text: string) {
     <div className="rich-text">
       {blocks.map((block, index) => {
         if (block.type === 'code') {
+          const blockId = `${messageId}:code:${index}`
+          const isCollapsed = Boolean(collapsedCodeBlocks[blockId])
+          const codeText = block.lines.join('\n')
           return (
-            <div key={`code-${index}`} className="code-block">
+            <div
+              key={`code-${index}`}
+              className={`code-block${isCollapsed ? ' code-block--collapsed' : ''}`}
+            >
               <div className="code-block__meta">
-                <span>{block.language || 'code'}</span>
+                <div className="code-block__meta-copy">
+                  <span>{block.language || 'code'}</span>
+                  <span>{block.lines.length} lines</span>
+                </div>
+                <div className="code-block__actions">
+                  <button
+                    className="ghost-button code-block__button"
+                    type="button"
+                    onClick={() => onCopyCodeBlock(blockId, codeText)}
+                  >
+                    {copiedCodeBlockId === blockId ? 'Copied' : 'Copy'}
+                  </button>
+                  <button
+                    className="ghost-button code-block__button"
+                    type="button"
+                    onClick={() => onToggleCodeBlock(blockId)}
+                  >
+                    {isCollapsed ? 'Expand' : 'Collapse'}
+                  </button>
+                </div>
               </div>
-              <pre>{block.lines.join('\n')}</pre>
+              {isCollapsed ? (
+                <pre className="code-block__preview">{block.lines.slice(0, 3).join('\n')}</pre>
+              ) : (
+                <pre>{codeText}</pre>
+              )}
             </div>
           )
         }
@@ -654,6 +708,8 @@ function StudioApp({
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
+  const [copiedCodeBlockId, setCopiedCodeBlockId] = useState<string | null>(null)
+  const [collapsedCodeBlocks, setCollapsedCodeBlocks] = useState<Record<string, boolean>>({})
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null)
   const transcriptRef = useRef<HTMLDivElement>(null)
 
@@ -688,6 +744,15 @@ function StudioApp({
     const timer = window.setTimeout(() => setCopied(false), 1200)
     return () => window.clearTimeout(timer)
   }, [copied])
+
+  useEffect(() => {
+    if (!copiedCodeBlockId) {
+      return
+    }
+
+    const timer = window.setTimeout(() => setCopiedCodeBlockId(null), 1200)
+    return () => window.clearTimeout(timer)
+  }, [copiedCodeBlockId])
 
   const commitThreadMessages = (hostId: string, threadId: string, nextMessages: ChatMessage[]) => {
     onStateChange((current) => ({
@@ -758,6 +823,18 @@ function StudioApp({
 
     await window.navigator.clipboard.writeText(transcript || `No transcript for ${activeHost.id}`)
     setCopied(true)
+  }
+
+  const copyCodeBlock = async (blockId: string, text: string) => {
+    await window.navigator.clipboard.writeText(text)
+    setCopiedCodeBlockId(blockId)
+  }
+
+  const toggleCodeBlock = (blockId: string) => {
+    setCollapsedCodeBlocks((current) => ({
+      ...current,
+      [blockId]: !current[blockId],
+    }))
   }
 
   const sendMessage = async () => {
@@ -1078,7 +1155,16 @@ function StudioApp({
                     <div
                       className={`message-bubble${isLive ? ' message-bubble--streaming' : ''}`}
                     >
-                      {message.content ? renderRichContent(message.content) : null}
+                      {message.content ? (
+                        <RichContent
+                          text={message.content}
+                          messageId={message.id}
+                          collapsedCodeBlocks={collapsedCodeBlocks}
+                          copiedCodeBlockId={copiedCodeBlockId}
+                          onToggleCodeBlock={toggleCodeBlock}
+                          onCopyCodeBlock={copyCodeBlock}
+                        />
+                      ) : null}
                       {isLive && !message.content ? (
                         <div className="message-bubble__live-state">
                           <span className="pulse" />
