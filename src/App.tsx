@@ -67,6 +67,7 @@ function loadStoredState(email: string) {
       return null
     }
 
+    // Ignore stale or malformed cached state and fall back to a clean session.
     return JSON.parse(raw) as StudioState
   } catch {
     return null
