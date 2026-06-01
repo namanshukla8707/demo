@@ -20,14 +20,14 @@ function sendJson(res, statusCode, payload) {
 
 function sendNdjsonHeaders(res) {
   res.writeHead(200, {
-    'Content-Type': 'application/x-ndjson; charset=utf-8',
+    'Content-Type': 'application/json-seq; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
     Connection: 'keep-alive',
   })
 }
 
 function sendNdjson(res, payload) {
-  res.write(`${JSON.stringify(payload)}\n`)
+  res.write(`\u001E${JSON.stringify(payload)}\n`)
 }
 
 function readRequestBody(req) {

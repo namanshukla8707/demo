@@ -37,19 +37,6 @@ async function readJsonObjectStream(response: Response, onPayload: (data: unknow
   const decoder = new TextDecoder()
   let buffer = ''
 
-  const emitObject = (raw: string) => {
-    const trimmed = raw.trim()
-    if (!trimmed) {
-      return
-    }
-
-    try {
-      onPayload(JSON.parse(trimmed))
-    } catch {
-      onPayload(trimmed)
-    }
-  }
-
   while (true) {
     const { value, done } = await reader.read()
     if (done) {
@@ -57,64 +44,36 @@ async function readJsonObjectStream(response: Response, onPayload: (data: unknow
     }
 
     buffer += decoder.decode(value, { stream: true })
-    while (buffer.length > 0) {
-      const startIndex = buffer.indexOf('{')
-      if (startIndex === -1) {
-        buffer = ''
-        break
-      }
+    let newlineIndex = buffer.indexOf('\n')
+    while (newlineIndex >= 0) {
+      const line = buffer.slice(0, newlineIndex).replace(/\r$/, '')
+      buffer = buffer.slice(newlineIndex + 1)
 
-      if (startIndex > 0) {
-        buffer = buffer.slice(startIndex)
-      }
-
-      let depth = 0
-      let inString = false
-      let escaped = false
-      let endIndex = -1
-
-      for (let index = 0; index < buffer.length; index += 1) {
-        const char = buffer[index]
-
-        if (inString) {
-          if (escaped) {
-            escaped = false
-          } else if (char === '\\') {
-            escaped = true
-          } else if (char === '"') {
-            inString = false
-          }
-          continue
-        }
-
-        if (char === '"') {
-          inString = true
-          continue
-        }
-
-        if (char === '{') {
-          depth += 1
-        } else if (char === '}') {
-          depth -= 1
-          if (depth === 0) {
-            endIndex = index + 1
-            break
+      if (line.startsWith('\u001e')) {
+        const payload = line.slice(1).trim()
+        if (payload) {
+          try {
+            onPayload(JSON.parse(payload))
+          } catch {
+            onPayload(payload)
           }
         }
       }
 
-      if (endIndex === -1) {
-        break
-      }
-
-      emitObject(buffer.slice(0, endIndex))
-      buffer = buffer.slice(endIndex)
+      newlineIndex = buffer.indexOf('\n')
     }
   }
 
   const tail = buffer.trim()
-  if (tail) {
-    emitObject(tail)
+  if (tail.startsWith('\u001e')) {
+    const payload = tail.slice(1).trim()
+    if (payload) {
+      try {
+        onPayload(JSON.parse(payload))
+      } catch {
+        onPayload(payload)
+      }
+    }
   }
 }
 
