@@ -26,10 +26,7 @@ function sendSseHeaders(res) {
   })
 }
 
-function sendSseEvent(res, event, payload) {
-  if (event) {
-    res.write(`event: ${event}\n`)
-  }
+function sendSseData(res, payload) {
   res.write(`data: ${JSON.stringify(payload)}\n\n`)
 }
 
@@ -230,7 +227,7 @@ const server = createServer(async (req, res) => {
     }
 
     sendSseHeaders(res)
-    sendSseEvent(res, 'meta', { type: 'started' })
+    sendSseData(res, { type: 'started' })
     const heartbeat = globalThis.setInterval(() => {
       res.write(': ping\n\n')
     }, 15000)
@@ -239,12 +236,11 @@ const server = createServer(async (req, res) => {
     try {
       const result = await runLocalCodex(prompt, {
         onEvent(event) {
-          const eventName =
-            typeof event?.type === 'string' && event.type.length > 0 ? event.type : 'event'
-          sendSseEvent(res, eventName, event)
+          sendSseData(res, event)
         },
       })
-      sendSseEvent(res, 'done', {
+      sendSseData(res, {
+        type: 'done',
         id: `local-codex-${Date.now()}`,
         text: result.text,
         usage: result.usage,
@@ -260,7 +256,8 @@ const server = createServer(async (req, res) => {
       })
       return
     }
-    sendSseEvent(res, 'error', {
+    sendSseData(res, {
+      type: 'error',
       error: error instanceof Error ? error.message : 'Codex request failed.',
     })
     res.end()

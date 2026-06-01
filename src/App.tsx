@@ -28,10 +28,7 @@ async function readResponsePayload(response: Response) {
   }
 }
 
-async function readSseStream(
-  response: Response,
-  onEvent: (eventName: string | null, data: unknown) => void,
-) {
+async function readJsonDataStream(response: Response, onPayload: (data: unknown) => void) {
   if (!response.body) {
     return
   }
@@ -39,23 +36,20 @@ async function readSseStream(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  let eventName: string | null = null
   let dataLines: string[] = []
 
   const flush = () => {
     if (!dataLines.length) {
-      eventName = null
       return
     }
 
     const raw = dataLines.join('\n')
     try {
-      onEvent(eventName, JSON.parse(raw))
+      onPayload(JSON.parse(raw))
     } catch {
-      onEvent(eventName, raw)
+      onPayload(raw)
     }
 
-    eventName = null
     dataLines = []
   }
 
@@ -73,8 +67,6 @@ async function readSseStream(
 
       if (!line) {
         flush()
-      } else if (line.startsWith('event:')) {
-        eventName = line.slice(6).trim()
       } else if (line.startsWith('data:')) {
         dataLines.push(line.slice(5).trimStart())
       }
@@ -418,28 +410,25 @@ function StudioApp({
         )
       }
 
-      await readSseStream(response, (eventName, data) => {
-        if (eventName === 'meta') {
+      await readJsonDataStream(response, (data) => {
+        if (!data || typeof data !== 'object' || !('type' in data)) {
           return
         }
 
-        if (eventName === 'error') {
-          const message =
-            data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
-              ? data.error
-              : 'Codex request failed.'
+        const payload = data as Record<string, unknown>
+        const payloadType = typeof payload.type === 'string' ? payload.type : ''
+
+        if (payloadType === 'error') {
+          const message = typeof payload.error === 'string' ? payload.error : 'Codex request failed.'
           throw new Error(message)
         }
 
         if (
-          eventName === 'response.output_text.delta' ||
-          eventName === 'delta' ||
-          eventName === 'item.delta'
+          payloadType === 'response.output_text.delta' ||
+          payloadType === 'delta' ||
+          payloadType === 'item.delta'
         ) {
-          const delta =
-            data && typeof data === 'object' && 'delta' in data && typeof data.delta === 'string'
-              ? data.delta
-              : ''
+          const delta = typeof payload.delta === 'string' ? payload.delta : ''
           if (delta) {
             streamedAssistantText += delta
             updateAssistantMessage(streamedAssistantText)
@@ -448,16 +437,13 @@ function StudioApp({
         }
 
         if (
-          eventName === 'item.completed' &&
-          data &&
-          typeof data === 'object' &&
-          'item' in data &&
-          data.item &&
-          typeof data.item === 'object' &&
-          'text' in data.item &&
-          typeof data.item.text === 'string'
+          payloadType === 'item.completed' &&
+          payload.item &&
+          typeof payload.item === 'object' &&
+          'text' in payload.item &&
+          typeof payload.item.text === 'string'
         ) {
-          const completedText = data.item.text.trim()
+          const completedText = payload.item.text.trim()
           if (completedText) {
             streamedAssistantText = completedText
             updateAssistantMessage(streamedAssistantText)
@@ -465,25 +451,19 @@ function StudioApp({
           return
         }
 
-        if (eventName === 'done') {
-          const finalText =
-            data && typeof data === 'object' && 'text' in data && typeof data.text === 'string'
-              ? data.text.trim()
-              : streamedAssistantText.trim()
+        if (payloadType === 'done') {
+          const finalText = typeof payload.text === 'string' ? payload.text.trim() : streamedAssistantText.trim()
           if (finalText) {
             updateAssistantMessage(finalText)
           }
           return
         }
 
-        if (
-          data &&
-          typeof data === 'object' &&
-          'type' in data &&
-          typeof data.type === 'string' &&
-          data.type === 'turn.completed' &&
-          'usage' in data
-        ) {
+        if (payloadType === 'started' || payloadType === 'meta' || payloadType === 'turn.started') {
+          return
+        }
+
+        if (payloadType === 'turn.completed' && 'usage' in payload) {
           return
         }
       })
