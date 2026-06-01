@@ -44,34 +44,54 @@ async function readJsonObjectStream(response: Response, onPayload: (data: unknow
     }
 
     buffer += decoder.decode(value, { stream: true })
-    let newlineIndex = buffer.indexOf('\n')
-    while (newlineIndex >= 0) {
-      const line = buffer.slice(0, newlineIndex).replace(/\r$/, '')
+    let recordStart = buffer.indexOf('\u001e')
+    while (recordStart >= 0) {
+      if (recordStart > 0) {
+        buffer = buffer.slice(recordStart)
+        recordStart = 0
+      }
+
+      const newlineIndex = buffer.indexOf('\n', 1)
+      if (newlineIndex < 0) {
+        break
+      }
+
+      const payload = buffer.slice(1, newlineIndex).trim()
       buffer = buffer.slice(newlineIndex + 1)
 
-      if (line.startsWith('\u001e')) {
-        const payload = line.slice(1).trim()
-        if (payload) {
-          try {
-            onPayload(JSON.parse(payload))
-          } catch {
-            onPayload(payload)
-          }
+      if (payload) {
+        try {
+          onPayload(JSON.parse(payload))
+        } catch {
+          onPayload(payload)
         }
       }
 
-      newlineIndex = buffer.indexOf('\n')
+      recordStart = buffer.indexOf('\u001e')
     }
   }
 
-  const tail = buffer.trim()
-  if (tail.startsWith('\u001e')) {
-    const payload = tail.slice(1).trim()
-    if (payload) {
-      try {
-        onPayload(JSON.parse(payload))
-      } catch {
-        onPayload(payload)
+  const tailStart = buffer.indexOf('\u001e')
+  if (tailStart >= 0) {
+    const tail = buffer.slice(tailStart)
+    const newlineIndex = tail.indexOf('\n', 1)
+    if (newlineIndex >= 0) {
+      const payload = tail.slice(1, newlineIndex).trim()
+      if (payload) {
+        try {
+          onPayload(JSON.parse(payload))
+        } catch {
+          onPayload(payload)
+        }
+      }
+    } else {
+      const payload = tail.slice(1).trim()
+      if (payload) {
+        try {
+          onPayload(JSON.parse(payload))
+        } catch {
+          onPayload(payload)
+        }
       }
     }
   }
