@@ -22,6 +22,10 @@ The bridge listens on `http://0.0.0.0:8787` by default and exposes:
 - `GET /health`
 - `POST /api/codex/responses`
 
+For a persistent setup on the Ubuntu host, install and enable the `codex-bridge.service`
+user unit under `~/.config/systemd/user/` and keep the shared token in
+`~/.config/codex-studio/bridge.env`.
+
 ## Environment
 
 Set these on your local Ubuntu machine:
