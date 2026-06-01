@@ -32,7 +32,7 @@ async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs = 10
 }
 
 async function fetchBridge(bridgeUrl: string, bridgeToken: string, body: unknown) {
-  const response = await fetchWithTimeout(
+  return await fetchWithTimeout(
     `${bridgeUrl.replace(/\/$/, '')}/api/codex/responses`,
     {
       method: 'POST',
@@ -44,9 +44,6 @@ async function fetchBridge(bridgeUrl: string, bridgeToken: string, body: unknown
     },
     120_000,
   )
-
-  const text = await response.text()
-  return { response, text }
 }
 
 export default async function handler(
@@ -73,16 +70,27 @@ export default async function handler(
       return
     }
 
-    const { response, text } = await fetchBridge(
+    const response = await fetchBridge(
       bridgeBase,
       bridgeToken,
       ((_req as { body?: unknown }).body ?? {}) as OpenAiRequestBody,
     )
 
     res.writeHead(response.status, {
-      'Content-Type': response.headers.get('content-type') ?? 'application/json; charset=utf-8',
+      'Content-Type': response.headers.get('content-type') ?? 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
     })
-    res.end(text)
+
+    if (!response.body) {
+      res.end()
+      return
+    }
+
+    for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
+      res.write(Buffer.from(chunk))
+    }
+    res.end()
   } catch (error) {
     const bridgeHost = (() => {
       try {

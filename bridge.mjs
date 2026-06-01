@@ -18,6 +18,21 @@ function sendJson(res, statusCode, payload) {
   res.end(body)
 }
 
+function sendSseHeaders(res) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+  })
+}
+
+function sendSseEvent(res, event, payload) {
+  if (event) {
+    res.write(`event: ${event}\n`)
+  }
+  res.write(`data: ${JSON.stringify(payload)}\n\n`)
+}
+
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = []
@@ -74,7 +89,7 @@ function buildCodexPrompt(body) {
     .join('\n\n')
 }
 
-async function runLocalCodex(prompt) {
+async function runLocalCodex(prompt, options = {}) {
   const tempDir = await mkdtemp(path.join(tmpdir(), 'codex-studio-bridge-'))
   const lastMessagePath = path.join(tempDir, 'last-message.txt')
   const args = [
@@ -151,6 +166,9 @@ async function runLocalCodex(prompt) {
 
         try {
           const event = JSON.parse(trimmed)
+          if (typeof options.onEvent === 'function') {
+            options.onEvent(event)
+          }
           if (event?.type === 'item.completed' && event?.item?.type === 'agent_message') {
             lastAssistantText =
               typeof event.item.text === 'string' ? event.item.text : lastAssistantText
@@ -211,17 +229,41 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    sendSseHeaders(res)
+    sendSseEvent(res, 'meta', { type: 'started' })
+    const heartbeat = globalThis.setInterval(() => {
+      res.write(': ping\n\n')
+    }, 15000)
+
     const prompt = buildCodexPrompt(body)
-    const result = await runLocalCodex(prompt)
-    sendJson(res, 200, {
-      id: `local-codex-${Date.now()}`,
-      text: result.text,
-      usage: result.usage,
-    })
+    try {
+      const result = await runLocalCodex(prompt, {
+        onEvent(event) {
+          const eventName =
+            typeof event?.type === 'string' && event.type.length > 0 ? event.type : 'event'
+          sendSseEvent(res, eventName, event)
+        },
+      })
+      sendSseEvent(res, 'done', {
+        id: `local-codex-${Date.now()}`,
+        text: result.text,
+        usage: result.usage,
+      })
+    } finally {
+      clearInterval(heartbeat)
+      res.end()
+    }
   } catch (error) {
-    sendJson(res, 500, {
+    if (!res.headersSent) {
+      sendJson(res, 500, {
+        error: error instanceof Error ? error.message : 'Codex request failed.',
+      })
+      return
+    }
+    sendSseEvent(res, 'error', {
       error: error instanceof Error ? error.message : 'Codex request failed.',
     })
+    res.end()
   }
 })
 

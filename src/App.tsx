@@ -28,6 +28,66 @@ async function readResponsePayload(response: Response) {
   }
 }
 
+async function readSseStream(
+  response: Response,
+  onEvent: (eventName: string | null, data: unknown) => void,
+) {
+  if (!response.body) {
+    return
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let eventName: string | null = null
+  let dataLines: string[] = []
+
+  const flush = () => {
+    if (!dataLines.length) {
+      eventName = null
+      return
+    }
+
+    const raw = dataLines.join('\n')
+    try {
+      onEvent(eventName, JSON.parse(raw))
+    } catch {
+      onEvent(eventName, raw)
+    }
+
+    eventName = null
+    dataLines = []
+  }
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) {
+      break
+    }
+
+    buffer += decoder.decode(value, { stream: true })
+    let boundaryIndex = buffer.indexOf('\n')
+    while (boundaryIndex >= 0) {
+      const line = buffer.slice(0, boundaryIndex).replace(/\r$/, '')
+      buffer = buffer.slice(boundaryIndex + 1)
+
+      if (!line) {
+        flush()
+      } else if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim()
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart())
+      }
+
+      boundaryIndex = buffer.indexOf('\n')
+    }
+  }
+
+  if (dataLines.length) {
+    flush()
+  }
+}
+
 function hostLabel(host: Host) {
   return `${host.name} · ${host.detail}`
 }
@@ -298,12 +358,40 @@ function StudioApp({
       content,
       createdAt: Date.now(),
     }
+    const assistantMessageId = createId()
+    let streamedAssistantText = ''
+    const assistantMessage: ChatMessage = {
+      id: assistantMessageId,
+      role: 'assistant',
+      content: '',
+      createdAt: Date.now(),
+    }
 
-    const nextMessages = [...activeMessages, userMessage]
+    const nextMessages: ChatMessage[] = [...activeMessages, userMessage, assistantMessage]
     updateConversation(activeHost.id, nextMessages)
     setDraft('')
     setError('')
     setIsSending(true)
+
+    const updateAssistantMessage = (assistantText: string) => {
+      onStateChange((current) => {
+        const currentMessages = current.conversations[activeHost.id] ?? []
+        return {
+          ...current,
+          conversations: {
+            ...current.conversations,
+            [activeHost.id]: currentMessages.map((message) =>
+              message.id === assistantMessageId
+                ? {
+                    ...message,
+                    content: assistantText,
+                  }
+                : message,
+            ),
+          },
+        }
+      })
+    }
 
     try {
       // Update immediately, then replace the optimistic state with the assistant reply.
@@ -319,11 +407,10 @@ function StudioApp({
         }),
       })
 
-      const payload = (await response.json()) as
-        | { text?: string; error?: string }
-        | { error?: string; message?: string }
-
       if (!response.ok) {
+        const payload = (await readResponsePayload(response)) as
+          | { text?: string; error?: string }
+          | { error?: string; message?: string }
         throw new Error(
           payload && 'error' in payload && payload.error
             ? payload.error
@@ -331,20 +418,75 @@ function StudioApp({
         )
       }
 
-      const assistantText =
-        'text' in payload && typeof payload.text === 'string' && payload.text.trim().length > 0
-          ? payload.text.trim()
-          : 'No assistant text returned.'
+      await readSseStream(response, (eventName, data) => {
+        if (eventName === 'meta') {
+          return
+        }
 
-      updateConversation(activeHost.id, [
-        ...nextMessages,
-        {
-          id: createId(),
-          role: 'assistant',
-          content: assistantText,
-          createdAt: Date.now(),
-        },
-      ])
+        if (eventName === 'error') {
+          const message =
+            data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+              ? data.error
+              : 'Codex request failed.'
+          throw new Error(message)
+        }
+
+        if (
+          eventName === 'response.output_text.delta' ||
+          eventName === 'delta' ||
+          eventName === 'item.delta'
+        ) {
+          const delta =
+            data && typeof data === 'object' && 'delta' in data && typeof data.delta === 'string'
+              ? data.delta
+              : ''
+          if (delta) {
+            streamedAssistantText += delta
+            updateAssistantMessage(streamedAssistantText)
+          }
+          return
+        }
+
+        if (
+          eventName === 'item.completed' &&
+          data &&
+          typeof data === 'object' &&
+          'item' in data &&
+          data.item &&
+          typeof data.item === 'object' &&
+          'text' in data.item &&
+          typeof data.item.text === 'string'
+        ) {
+          const completedText = data.item.text.trim()
+          if (completedText) {
+            streamedAssistantText = completedText
+            updateAssistantMessage(streamedAssistantText)
+          }
+          return
+        }
+
+        if (eventName === 'done') {
+          const finalText =
+            data && typeof data === 'object' && 'text' in data && typeof data.text === 'string'
+              ? data.text.trim()
+              : streamedAssistantText.trim()
+          if (finalText) {
+            updateAssistantMessage(finalText)
+          }
+          return
+        }
+
+        if (
+          data &&
+          typeof data === 'object' &&
+          'type' in data &&
+          typeof data.type === 'string' &&
+          data.type === 'turn.completed' &&
+          'usage' in data
+        ) {
+          return
+        }
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.')
       // Roll back the failed send so the transcript matches the last confirmed state.
