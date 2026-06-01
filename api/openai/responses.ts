@@ -42,7 +42,7 @@ async function fetchBridge(bridgeUrl: string, bridgeToken: string, body: unknown
       },
       body: JSON.stringify(body),
     },
-    55_000,
+    120_000,
   )
 
   const text = await response.text()
@@ -65,7 +65,7 @@ export default async function handler(
   try {
     const bridgeToken = process.env.CODEX_BRIDGE_TOKEN?.trim()
     const bridgeBase = bridgeUrl.replace(/\/$/, '')
-    const health = await fetchWithTimeout(`${bridgeBase}/health`, { method: 'GET' })
+    const health = await fetchWithTimeout(`${bridgeBase}/health`, { method: 'GET' }, 15_000)
     if (!health.ok) {
       sendJson(res, 502, {
         error: `Codex bridge health check failed with HTTP ${health.status}.`,

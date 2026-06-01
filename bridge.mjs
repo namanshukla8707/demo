@@ -105,7 +105,7 @@ async function runLocalCodex(prompt) {
     const timeout = globalThis.setTimeout(() => {
       child.kill('SIGKILL')
       reject(new Error('Codex request timed out.'))
-    }, 120000)
+    }, 240000)
 
     const finish = async (error) => {
       if (finished) {
