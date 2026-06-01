@@ -17,11 +17,23 @@ export type ChatMessage = {
 
 export type ConversationMap = Record<string, ChatMessage[]>
 
+export type ChatThread = {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  messages: ChatMessage[]
+}
+
+export type ThreadMap = Record<string, ChatThread[]>
+export type ActiveThreadMap = Record<string, string>
+
 export type StudioState = {
   activeHostId: string
   model: string
   basePrompt: string
-  conversations: ConversationMap
+  activeThreadIdByHost: ActiveThreadMap
+  threadsByHost: ThreadMap
 }
 
 export const HOSTS: Host[] = [
@@ -50,6 +62,6 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   activeHostId: HOSTS[0].id,
   model: MODEL_OPTIONS[0],
   basePrompt: DEFAULT_BASE_PROMPT,
-  conversations: {},
+  activeThreadIdByHost: {},
+  threadsByHost: {},
 }
-

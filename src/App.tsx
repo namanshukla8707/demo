@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import {
   DEFAULT_STUDIO_STATE,
   HOSTS,
+  type ChatThread,
   type ChatMessage,
   type Host,
   type StudioState,
@@ -125,6 +126,174 @@ function buildPrompt(host: Host, basePrompt: string) {
     .join('\n\n')
 }
 
+function normalizeThreadTitle(text: string) {
+  const words = text.trim().split(/\s+/).filter(Boolean)
+  if (!words.length) {
+    return 'New chat'
+  }
+
+  const preview = words.slice(0, 6).join(' ')
+  return words.length > 6 ? `${preview}…` : preview
+}
+
+function createThread(hostId: string, messages: ChatMessage[] = []): ChatThread {
+  const now = Date.now()
+  const firstUserMessage = messages.find((message) => message.role === 'user')
+  const title = normalizeThreadTitle(firstUserMessage?.content ?? messages[0]?.content ?? '')
+
+  return {
+    id: `${hostId}-${createId()}`,
+    title,
+    createdAt: now,
+    updatedAt: now,
+    messages,
+  }
+}
+
+function normalizeMessages(value: unknown): ChatMessage[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+
+  return value
+    .map((message) => {
+      if (!message || typeof message !== 'object') {
+        return null
+      }
+
+      const entry = message as Partial<ChatMessage> & { role?: unknown; content?: unknown }
+      if (entry.role !== 'user' && entry.role !== 'assistant') {
+        return null
+      }
+
+      return {
+        id: typeof entry.id === 'string' && entry.id ? entry.id : createId(),
+        role: entry.role,
+        content: typeof entry.content === 'string' ? entry.content : '',
+        createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : Date.now(),
+      }
+    })
+    .filter((message): message is ChatMessage => Boolean(message))
+}
+
+function normalizeThreads(value: unknown, hostId: string): ChatThread[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+
+  return value
+    .map((thread) => {
+      if (!thread || typeof thread !== 'object') {
+        return null
+      }
+
+      const entry = thread as Partial<ChatThread> & { messages?: unknown }
+      const messages = normalizeMessages(entry.messages)
+      const createdAt = typeof entry.createdAt === 'number' ? entry.createdAt : Date.now()
+      const updatedAt = typeof entry.updatedAt === 'number' ? entry.updatedAt : createdAt
+
+      return {
+        id: typeof entry.id === 'string' && entry.id ? entry.id : `${hostId}-${createId()}`,
+        title:
+          typeof entry.title === 'string' && entry.title.trim()
+            ? entry.title.trim()
+            : normalizeThreadTitle(messages.find((message) => message.role === 'user')?.content ?? ''),
+        createdAt,
+        updatedAt,
+        messages,
+      }
+    })
+    .filter((thread): thread is ChatThread => Boolean(thread))
+    .sort((left, right) => right.updatedAt - left.updatedAt)
+}
+
+function resolveThreadTitle(messages: ChatMessage[]) {
+  const firstUserMessage = messages.find((message) => message.role === 'user')
+  return normalizeThreadTitle(firstUserMessage?.content ?? messages[0]?.content ?? '')
+}
+
+function normalizeState(raw: unknown): StudioState {
+  const fallback = DEFAULT_STUDIO_STATE
+  if (!raw || typeof raw !== 'object') {
+    return fallback
+  }
+
+  const input = raw as Record<string, unknown>
+  const activeHostId =
+    typeof input.activeHostId === 'string' && input.activeHostId
+      ? input.activeHostId
+      : fallback.activeHostId
+  const model = typeof input.model === 'string' && input.model ? input.model : fallback.model
+  const basePrompt =
+    typeof input.basePrompt === 'string' && input.basePrompt.trim()
+      ? input.basePrompt
+      : fallback.basePrompt
+
+  const threadsByHost: Record<string, ChatThread[]> = {}
+  const activeThreadIdByHost: Record<string, string> = {}
+
+  if (input.threadsByHost && typeof input.threadsByHost === 'object') {
+    for (const [hostId, threads] of Object.entries(input.threadsByHost as Record<string, unknown>)) {
+      threadsByHost[hostId] = normalizeThreads(threads, hostId)
+    }
+  } else if (input.conversations && typeof input.conversations === 'object') {
+    for (const [hostId, messages] of Object.entries(input.conversations as Record<string, unknown>)) {
+      const normalizedMessages = normalizeMessages(messages)
+      if (!normalizedMessages.length) {
+        continue
+      }
+
+      threadsByHost[hostId] = [
+        {
+          id: `${hostId}-legacy`,
+          title: resolveThreadTitle(normalizedMessages),
+          createdAt: normalizedMessages[0]?.createdAt ?? Date.now(),
+          updatedAt: normalizedMessages[normalizedMessages.length - 1]?.createdAt ?? Date.now(),
+          messages: normalizedMessages,
+        },
+      ]
+    }
+  }
+
+  if (input.activeThreadIdByHost && typeof input.activeThreadIdByHost === 'object') {
+    for (const [hostId, threadId] of Object.entries(
+      input.activeThreadIdByHost as Record<string, unknown>,
+    )) {
+      if (typeof threadId === 'string' && threadId) {
+        activeThreadIdByHost[hostId] = threadId
+      }
+    }
+  }
+
+  for (const [hostId, threads] of Object.entries(threadsByHost)) {
+    if (!activeThreadIdByHost[hostId] && threads[0]) {
+      activeThreadIdByHost[hostId] = threads[0].id
+    }
+  }
+
+  return {
+    activeHostId,
+    model,
+    basePrompt,
+    activeThreadIdByHost,
+    threadsByHost,
+  }
+}
+
+function getThreadsForHost(state: StudioState, hostId: string) {
+  return [...(state.threadsByHost[hostId] ?? [])].sort((left, right) => right.updatedAt - left.updatedAt)
+}
+
+function getActiveThreadId(state: StudioState, hostId: string) {
+  const threads = getThreadsForHost(state, hostId)
+  const activeThreadId = state.activeThreadIdByHost[hostId]
+  if (activeThreadId && threads.some((thread) => thread.id === activeThreadId)) {
+    return activeThreadId
+  }
+
+  return threads[0]?.id ?? ''
+}
+
 function stateStorageKey(email: string) {
   return `codex-studio-state:${email.toLowerCase()}`
 }
@@ -137,7 +306,7 @@ function loadStoredState(email: string) {
     }
 
     // Ignore stale or malformed cached state and fall back to a clean session.
-    return JSON.parse(raw) as StudioState
+    return normalizeState(JSON.parse(raw))
   } catch {
     return null
   }
@@ -310,7 +479,13 @@ function StudioApp({
     [state.activeHostId],
   )
 
-  const activeMessages = state.conversations[activeHost.id] ?? []
+  const activeThreads = useMemo(
+    () => getThreadsForHost(state, activeHost.id),
+    [state, activeHost.id],
+  )
+  const activeThreadId = getActiveThreadId(state, activeHost.id)
+  const activeThread = activeThreads.find((thread) => thread.id === activeThreadId) ?? null
+  const activeMessages = activeThread?.messages ?? []
 
   useEffect(() => {
     const viewport = transcriptRef.current
@@ -331,18 +506,65 @@ function StudioApp({
     return () => window.clearTimeout(timer)
   }, [copied])
 
-  const updateConversation = (hostId: string, nextMessages: ChatMessage[]) => {
+  const commitThreadMessages = (hostId: string, threadId: string, nextMessages: ChatMessage[]) => {
     onStateChange((current) => ({
       ...current,
-      conversations: {
-        ...current.conversations,
-        [hostId]: nextMessages,
+      threadsByHost: {
+        ...current.threadsByHost,
+        [hostId]: (() => {
+          const hostThreads = current.threadsByHost[hostId] ?? []
+          const existingThread = hostThreads.find((thread) => thread.id === threadId)
+          const nextThread: ChatThread = {
+            id: threadId,
+            title: resolveThreadTitle(nextMessages),
+            createdAt: existingThread?.createdAt ?? nextMessages[0]?.createdAt ?? Date.now(),
+            updatedAt: Date.now(),
+            messages: nextMessages,
+          }
+
+          const nextHostThreads = existingThread
+            ? hostThreads.map((thread) => (thread.id === threadId ? nextThread : thread))
+            : [nextThread, ...hostThreads]
+
+          return nextHostThreads.sort((left, right) => right.updatedAt - left.updatedAt)
+        })(),
+      },
+      activeThreadIdByHost: {
+        ...current.activeThreadIdByHost,
+        [hostId]: threadId,
       },
     }))
   }
 
+  const ensureActiveThreadId = () => {
+    if (activeThreadId) {
+      return activeThreadId
+    }
+
+    const thread = createThread(activeHost.id)
+    commitThreadMessages(activeHost.id, thread.id, thread.messages)
+    return thread.id
+  }
+
+  const createNewChat = () => {
+    const thread = createThread(activeHost.id)
+    onStateChange((current) => ({
+      ...current,
+      threadsByHost: {
+        ...current.threadsByHost,
+        [activeHost.id]: [thread, ...(current.threadsByHost[activeHost.id] ?? [])],
+      },
+      activeThreadIdByHost: {
+        ...current.activeThreadIdByHost,
+        [activeHost.id]: thread.id,
+      },
+    }))
+    setError('')
+  }
+
   const clearTranscript = () => {
-    updateConversation(activeHost.id, [])
+    const threadId = ensureActiveThreadId()
+    commitThreadMessages(activeHost.id, threadId, [])
     setError('')
   }
 
@@ -361,6 +583,7 @@ function StudioApp({
       return
     }
 
+    const threadId = ensureActiveThreadId()
     const userMessage: ChatMessage = {
       id: createId(),
       role: 'user',
@@ -377,29 +600,21 @@ function StudioApp({
     }
 
     const nextMessages: ChatMessage[] = [...activeMessages, userMessage, assistantMessage]
-    updateConversation(activeHost.id, nextMessages)
+    commitThreadMessages(activeHost.id, threadId, nextMessages)
     setDraft('')
     setError('')
     setIsSending(true)
 
     const updateAssistantMessage = (assistantText: string) => {
-      onStateChange((current) => {
-        const currentMessages = current.conversations[activeHost.id] ?? []
-        return {
-          ...current,
-          conversations: {
-            ...current.conversations,
-            [activeHost.id]: currentMessages.map((message) =>
-              message.id === assistantMessageId
-                ? {
-                    ...message,
-                    content: assistantText,
-                  }
-                : message,
-            ),
-          },
-        }
-      })
+      const currentMessages = [
+        ...nextMessages.filter((message) => message.id !== assistantMessageId),
+        {
+          ...assistantMessage,
+          content: assistantText,
+        },
+      ]
+
+      commitThreadMessages(activeHost.id, threadId, currentMessages)
     }
 
     try {
@@ -487,7 +702,7 @@ function StudioApp({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.')
       // Roll back the failed send so the transcript matches the last confirmed state.
-      updateConversation(activeHost.id, activeMessages)
+      commitThreadMessages(activeHost.id, threadId, activeMessages)
     } finally {
       setIsSending(false)
     }
@@ -560,6 +775,54 @@ function StudioApp({
           </section>
 
           <section className="panel-section">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">Recent chats</p>
+                <h3>{activeHost.name}</h3>
+              </div>
+              <button className="ghost-button" type="button" onClick={createNewChat}>
+                New chat
+              </button>
+            </div>
+
+            <div className="recent-chat-list">
+              {activeThreads.length === 0 ? (
+                <p className="recent-chat-empty">No chats yet for this host.</p>
+              ) : (
+                activeThreads.map((thread) => {
+                  const lastMessage = thread.messages[thread.messages.length - 1]
+                  return (
+                    <button
+                      key={thread.id}
+                      type="button"
+                      className={`recent-chat-card${thread.id === activeThreadId ? ' active' : ''}`}
+                      onClick={() => {
+                        onStateChange((current) => ({
+                          ...current,
+                          activeHostId: activeHost.id,
+                          activeThreadIdByHost: {
+                            ...current.activeThreadIdByHost,
+                            [activeHost.id]: thread.id,
+                          },
+                        }))
+                      }}
+                    >
+                      <div className="recent-chat-card__title-row">
+                        <strong>{thread.title}</strong>
+                        <span>{formatTime(thread.updatedAt)}</span>
+                      </div>
+                      <p className="recent-chat-card__preview">
+                        {lastMessage?.content?.trim() ||
+                          'Empty thread'}
+                      </p>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </section>
+
+          <section className="panel-section">
             <p className="eyebrow">Account</p>
             <div className="stats-grid">
               <article className="stat-chip">
@@ -596,6 +859,14 @@ function StudioApp({
             isSending={isSending}
             isSynced={syncStatus === 'saved'}
           />
+
+          <div className="thread-banner">
+            <div>
+              <p className="eyebrow">Active chat</p>
+              <h3>{activeThread?.title ?? 'New chat'}</h3>
+            </div>
+            <span>{activeMessages.length} messages</span>
+          </div>
 
           <div className="transcript" ref={transcriptRef}>
             {activeMessages.length === 0 ? (
@@ -737,7 +1008,9 @@ export default function App() {
           throw new Error('Session response missing user.')
         }
         setUser(payload.user)
-        setState(loadStoredState(payload.user.email) ?? payload.state ?? DEFAULT_STUDIO_STATE)
+        setState(
+          loadStoredState(payload.user.email) ?? normalizeState(payload.state ?? DEFAULT_STUDIO_STATE),
+        )
       } finally {
         setBooting(false)
       }
@@ -787,11 +1060,11 @@ export default function App() {
       setUser(data.user ?? null)
       setState(
         data.user?.email
-          ? loadStoredState(data.user.email) ?? data.state ?? DEFAULT_STUDIO_STATE
-          : {
+          ? loadStoredState(data.user.email) ?? normalizeState(data.state ?? DEFAULT_STUDIO_STATE)
+          : normalizeState({
               ...DEFAULT_STUDIO_STATE,
               ...(data.state ?? DEFAULT_STUDIO_STATE),
-            },
+            }),
       )
       setSyncStatus('saved')
     } finally {
