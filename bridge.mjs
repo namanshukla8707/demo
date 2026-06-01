@@ -18,16 +18,16 @@ function sendJson(res, statusCode, payload) {
   res.end(body)
 }
 
-function sendSseHeaders(res) {
+function sendNdjsonHeaders(res) {
   res.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Content-Type': 'application/x-ndjson; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
     Connection: 'keep-alive',
   })
 }
 
-function sendSseData(res, payload) {
-  res.write(`data: ${JSON.stringify(payload)}\n\n`)
+function sendNdjson(res, payload) {
+  res.write(`${JSON.stringify(payload)}\n`)
 }
 
 function readRequestBody(req) {
@@ -226,20 +226,20 @@ const server = createServer(async (req, res) => {
       return
     }
 
-    sendSseHeaders(res)
-    sendSseData(res, { type: 'started' })
+    sendNdjsonHeaders(res)
+    sendNdjson(res, { type: 'started' })
     const heartbeat = globalThis.setInterval(() => {
-      res.write(': ping\n\n')
+      sendNdjson(res, { type: 'heartbeat' })
     }, 15000)
 
     const prompt = buildCodexPrompt(body)
     try {
       const result = await runLocalCodex(prompt, {
         onEvent(event) {
-          sendSseData(res, event)
+          sendNdjson(res, event)
         },
       })
-      sendSseData(res, {
+      sendNdjson(res, {
         type: 'done',
         id: `local-codex-${Date.now()}`,
         text: result.text,
@@ -256,7 +256,7 @@ const server = createServer(async (req, res) => {
       })
       return
     }
-    sendSseData(res, {
+    sendNdjson(res, {
       type: 'error',
       error: error instanceof Error ? error.message : 'Codex request failed.',
     })

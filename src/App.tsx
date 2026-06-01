@@ -28,7 +28,7 @@ async function readResponsePayload(response: Response) {
   }
 }
 
-async function readJsonDataStream(response: Response, onPayload: (data: unknown) => void) {
+async function readJsonLineStream(response: Response, onPayload: (data: unknown) => void) {
   if (!response.body) {
     return
   }
@@ -36,22 +36,6 @@ async function readJsonDataStream(response: Response, onPayload: (data: unknown)
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  let dataLines: string[] = []
-
-  const flush = () => {
-    if (!dataLines.length) {
-      return
-    }
-
-    const raw = dataLines.join('\n')
-    try {
-      onPayload(JSON.parse(raw))
-    } catch {
-      onPayload(raw)
-    }
-
-    dataLines = []
-  }
 
   while (true) {
     const { value, done } = await reader.read()
@@ -65,18 +49,25 @@ async function readJsonDataStream(response: Response, onPayload: (data: unknown)
       const line = buffer.slice(0, boundaryIndex).replace(/\r$/, '')
       buffer = buffer.slice(boundaryIndex + 1)
 
-      if (!line) {
-        flush()
-      } else if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trimStart())
+      if (line.trim()) {
+        try {
+          onPayload(JSON.parse(line))
+        } catch {
+          onPayload(line)
+        }
       }
 
       boundaryIndex = buffer.indexOf('\n')
     }
   }
 
-  if (dataLines.length) {
-    flush()
+  const tail = buffer.trim()
+  if (tail) {
+    try {
+      onPayload(JSON.parse(tail))
+    } catch {
+      onPayload(tail)
+    }
   }
 }
 
@@ -410,7 +401,7 @@ function StudioApp({
         )
       }
 
-      await readJsonDataStream(response, (data) => {
+      await readJsonLineStream(response, (data) => {
         if (!data || typeof data !== 'object' || !('type' in data)) {
           return
         }
