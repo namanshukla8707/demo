@@ -42,7 +42,7 @@ async function fetchBridge(bridgeUrl: string, bridgeToken: string, body: unknown
       },
       body: JSON.stringify(body),
     },
-    30_000,
+    55_000,
   )
 
   const text = await response.text()
