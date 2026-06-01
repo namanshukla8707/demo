@@ -44,6 +44,8 @@ function formatTime(timestamp: number) {
 }
 
 function buildPrompt(host: Host, basePrompt: string) {
+  // Keep the host context in front of the user's instruction so every request
+  // reaches Codex with the environment pinned down explicitly.
   return [
     'You are Codex Studio, a custom interface for interacting with the local Codex CLI.',
     `The active host context is ${host.name} (${host.id}).`,
@@ -246,6 +248,7 @@ function StudioApp({
       return
     }
 
+    // Auto-scroll after new messages land so the latest turn stays visible.
     viewport.scrollTop = viewport.scrollHeight
   }, [activeMessages.length, isSending, activeHost.id])
 
@@ -302,6 +305,7 @@ function StudioApp({
     setIsSending(true)
 
     try {
+      // Update immediately, then replace the optimistic state with the assistant reply.
       const response = await fetch('/api/codex/responses', {
         method: 'POST',
         headers: {
@@ -342,6 +346,7 @@ function StudioApp({
       ])
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.')
+      // Roll back the failed send so the transcript matches the last confirmed state.
       updateConversation(activeHost.id, activeMessages)
     } finally {
       setIsSending(false)

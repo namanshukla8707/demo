@@ -34,6 +34,8 @@ function buildCodexPrompt(body: OpenAiRequestBody) {
 
   const systemPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
 
+  // Build a fixed instruction stack first, then append the user transcript.
+  // That keeps the local CLI focused on the current host and latest turn.
   return [
     'You are Codex running on the local Ubuntu machine.',
     'Respond as the assistant to the conversation below.',
@@ -190,4 +192,3 @@ export async function handleCodexResponse(
     })
   }
 }
-

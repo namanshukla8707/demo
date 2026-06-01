@@ -18,6 +18,7 @@ function base64UrlDecode(value: string) {
   return Buffer.from(value, 'base64url').toString('utf8')
 }
 
+// The token is opaque to the client and only verifiable with the shared secret.
 export function signSessionToken(token: SessionToken) {
   const payload = base64UrlEncode(JSON.stringify(token))
   const signature = createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url')
@@ -64,6 +65,7 @@ export function createSessionToken(
   ttlMs = 1000 * 60 * 60 * 24 * 30,
 ) {
   const now = Date.now()
+  // Embed issuance and expiry so the server can reject stale sessions without DB lookups.
   return signSessionToken({
     id: session.id,
     email: session.email,
